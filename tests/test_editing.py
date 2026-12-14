@@ -124,7 +124,9 @@ class EditingTests(unittest.IsolatedAsyncioTestCase):
         with patch.object(offline.http.client,"HTTPConnection") as conn:
             resp = conn.return_value.getresponse.return_value
             resp.status = 200
-            resp.read.side_effect = [json.dumps({"message":{"content":s}}).encode() for s in (EDIT,"OK")]
+            resp.read.side_effect = [item for s in (EDIT,"OK") for item in (
+                b'{"model_info":{"arch":"qwen3"}}', json.dumps({"done":True,"message":{"content":s}}).encode())]
             self.assertEqual(offline.edit(RAW, "zh"), EDIT)
             self.assertTrue(all(c.args[:2] == ("127.0.0.1",11434) for c in conn.call_args_list))
-            self.assertEqual(conn.return_value.request.call_count, 2)
+            self.assertEqual([c.args[1] for c in conn.return_value.request.call_args_list],
+                             ["/api/show","/api/chat"]*2)

@@ -25,13 +25,17 @@ class OfflineTests(unittest.TestCase):
             client = connect.return_value
             response = client.getresponse.return_value
             response.status = 200
-            response.read.return_value = json.dumps({"message":{"content":"我先问 Alice 确认，然后告诉你。"}}).encode()
+            response.read.side_effect = [b'{"model_info":{"arch":"qwen3"}}',
+                json.dumps({"done":True,"message":{"content":"我先问 Alice 确认，然后告诉你。"}}).encode()]
             result = offline.edit("我先问 Alice 确认然后告诉你。", "zh")
             self.assertEqual(result, "我先问 Alice 确认，然后告诉你。")
-            connect.assert_called_once_with("127.0.0.1",11434,timeout=5)
+            self.assertEqual(connect.call_count,2)
+            self.assertTrue(all(c.args == ("127.0.0.1",11434) and 0 < c.kwargs["timeout"] <= 5
+                                for c in connect.call_args_list))
+            self.assertEqual(client.request.call_args_list[0].args[:2], ("POST","/api/show"))
             self.assertEqual(client.request.call_args.args[:2], ("POST","/api/chat"))
             self.assertEqual(json.loads(client.request.call_args.args[2])["model"], "qwen3.5:9b")
-            client.close.assert_called_once()
+            self.assertEqual(client.close.call_count,2)
 
     def test_intro_does_not_turn_a_fact_into_an_opinion(self):
         raw = "我想说的就是那个报告我们已经写完了，写完了，但是预算还没确认，所以先不要发给客户。"
@@ -47,11 +51,12 @@ class OfflineTests(unittest.TestCase):
         with patch.object(offline.http.client, "HTTPConnection") as connect:
             response = connect.return_value.getresponse.return_value
             response.status = 200
-            response.read.return_value = json.dumps({"message":{"content":"我今日會問佢，跟住話你知，會改時間。"}}).encode()
+            response.read.side_effect = [b'{"model_info":{"arch":"qwen3"}}',
+                json.dumps({"done":True,"message":{"content":"我今日會問佢，跟住話你知，會改時間。"}}).encode()]
             self.assertEqual(offline.edit(source,"yue"),source)
             response.status = 307
             self.assertEqual(offline.edit(source,"yue"),source)
             connect.return_value.getresponse.side_effect = TimeoutError()
             self.assertEqual(offline.edit(source,"yue"),source)
-            self.assertEqual(connect.call_count,3)
-            self.assertEqual(connect.return_value.close.call_count,3)
+            self.assertEqual(connect.call_count,4)
+            self.assertEqual(connect.return_value.close.call_count,4)
