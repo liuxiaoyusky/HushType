@@ -1,0 +1,98 @@
+# 自建服务与 iPhone
+
+Mac 可独立离线使用。iPhone 需要能通过私网访问的 GPU 服务器，以及一台用于首次配对的 Mac。不要用这套个人部署向公网或多人开放服务。
+
+```text
+Mac / iPhone ── HTTPS 或 WSS ── 私网入口 ── SSH 转发 ── GPU 主机上的内部网关
+                                                        ├─ Qwen3-ASR-1.7B
+                                                        └─ Qwen3-4B-Instruct-2507
+```
+
+只有网关持有服务私钥。中继转发加密流量，无需访问音频、模型或服务端私钥。客户端按主机名和固定证书校验。证书更换后，旧客户端会拒绝连接。
+
+## 1. 准备 GPU 主机
+
+这些步骤在 Linux x86_64 的源码根目录执行。需要 NVIDIA GPU、可用的 NVIDIA 容器运行环境、Docker Compose、OpenSSL、curl、Python 3.11+ 和 pip。示例使用高显存 GPU。两个常驻推理进程的显存比例默认分别为 0.14 和 0.17，启动前请按设备容量与其他负载核对模型、缓存和余量。容器默认以 UID/GID 1000 运行，应与部署账户和挂载目录权限匹配。
+
+选择一个只经受信任私网解析的 DNS 名称，下面的域名是示例。先准备依赖再启动离线容器。下载脚本核对了模型版本和文件摘要，不把权重放进 Git。
+
+```sh
+export HUSH_HOST=voice.your-private-network.test
+export HUSH_GPU=0
+python3 scripts/fetch_models.py
+mkdir -p vendor vendor-asr
+python3 -m pip install --no-compile --target vendor opencc-python-reimplemented==0.1.7
+docker run --rm --user 1000:1000 -e HOME=/tmp -v "$PWD/vendor-asr:/vendor" \
+  --entrypoint pip vllm/vllm-openai:v0.23.0 install --no-cache-dir --no-compile \
+  --target /vendor --only-binary=:all: --no-deps soundfile==0.13.1
+sh server/init.sh
+docker compose -f server/compose.yaml config --quiet
+docker compose -f server/compose.yaml up -d
+docker compose -f server/compose.yaml ps
+```
+
+如果系统单独安装了 `docker-compose`，可用它代替 `docker compose`。镜像内含网关需要的 aiohttp。模型在本地目录只读挂载，不自动下载。推理容器关闭请求日志，网关仅记录操作状态、耗时或错误类型。网关预热后才接受听写。
+
+## 2. 只在私网转发
+
+Compose 使用独立的内部网络，不发布宿主机端口。默认网关地址为 `172.29.244.10:47351`。若示例网段与已有网络重叠，修改 Compose 中的子网和网关地址，同时更新下方命令。
+
+可以在一台常开的私网中继机器上运行 SSH 转发。请先核对 GPU 主机的 SSH 指纹，配置好受信任的登录方式。将 `RELAY_IP` 改为中继自己的 Tailscale 地址，将示例 DNS 名指向它。限制私网访问策略，只允许你的设备加入。不要监听所有网卡，不要打开公网转发。若私网 DNS 同时返回 IPv4 和 IPv6，需要为两种私网地址分别建立转发，或仅发布实际监听的地址。
+
+```sh
+export RELAY_IP=100.64.0.42
+ssh -NT -o ExitOnForwardFailure=yes -o StrictHostKeyChecking=yes \
+  -o ServerAliveInterval=30 -o ServerAliveCountMax=3 \
+  -L "$RELAY_IP:47351:172.29.244.10:47351" user@gpu-host
+```
+
+此命令需保持运行。可从 Mac 上用 `openssl s_client` 验证最终证书。不要使用忽略证书检查的连接方式。
+
+## 3. 安装证书和首次配对
+
+在 GPU 主机上对 `server/public.cer` 计算 SHA-256 摘要。把这个公钥证书通过已验证的加密通道复制到 Mac 源码目录的 `Resources/public.cer`，在 Mac 核对相同摘要。**请勿复制 `private/server.key`。** 私钥与设备摘要均留在服务器。
+
+在 Mac 上按 [README](../README.md) 准备依赖，使用自己的标识与服务域名生成工程，并运行 HushMac。保持团队、应用标识和服务域名稳定。
+
+```sh
+export HUSH_HOST=voice.your-private-network.test
+export BUNDLE_ID=org.yourname.hushtype
+python3 scripts/configure.py --team ABCD123456 --bundle-id "$BUNDLE_ID" --host "$HUSH_HOST"
+xcodegen generate --spec project.local.yml
+open HushType.xcodeproj
+```
+
+服务器首次初始化生成 `private/mac.onetime`，文件内是管理员凭据。只将它经已核实的 SSH 连接直接保存到 Mac 对应目录。不要在终端显示内容。下面的命令需替换示例用户名和路径，不会覆盖已有导入文件。
+
+```sh
+(
+  set -eu
+  umask 077
+  folder="$HOME/Library/Application Support/$BUNDLE_ID.mac"
+  install -d -m 700 "$folder"
+  incoming=$(mktemp "$folder/import.XXXXXXXX")
+  trap 'rm -f "$incoming"' EXIT
+  scp -o StrictHostKeyChecking=yes user@gpu-host:/path/to/HushType/private/mac.onetime "$incoming"
+  chmod 600 "$incoming"
+  test "$(wc -c < "$incoming" | tr -d ' ')" = 64
+  ln "$incoming" "$folder/device.onetime"
+)
+```
+
+下次读取配对状态时，Mac 将凭据写入本机钥匙串，成功后移除导入文件。在「管理配对」中点「测试连接」。确认服务已就绪，再安全移除服务器上的明文引导副本。管理员凭据不能给其他用户使用。若钥匙串里已有该服务的凭据，客户端会优先使用它。
+
+## 4. 安装手机与键盘
+
+1. 在同一 Xcode 工程中选择 HushPhone。检查主 App 和键盘扩展使用同一开发团队，两个目标均含同一共享钥匙串组。运行到自己的 iPhone。
+2. 让手机接入私网。Mac 菜单栏「管理配对」生成 8 位限时码，在手机主 App 输入。有效期 180 秒，最多尝试 5 次，成功或重新生成后旧码失效。
+3. 在 iOS「设置 → 通用 → 键盘 → 键盘 → 添加新键盘」添加轻声，为它开启「允许完全访问」。先在主 App 的试用框中验证。若系统尚未刷新状态，在键盘点重试或切走再切回。
+4. 在其他应用切到轻声键盘，点麦克风，25 秒内打开轻声主 App 或使用「打开轻声听写」快捷指令。看到「正在听」后回到原输入框。说完点对勾。若输入框身份变化，核对位置后点「填入这里」。不要在密码框中使用。
+
+键盘与主 App 交接的是一次性任务。结果通过 Curve25519、HKDF 与 AES-GCM 加密，只有发起请求且仍保有临时私钥的键盘能解密。取件期为 12 秒，过期后不能再读取。断线、键盘被系统回收或错过时限时可能需要重新说。
+
+## 5. 日常维护
+
+- 服务证书默认有效期 365 天。可用 `openssl x509 -in private/server.crt -noout -enddate` 查看。轮换时安全保管原密钥，生成新证书并同步更新所有客户端。切勿为了接入临时关闭证书校验。
+- 每台手机在 `private/` 有独立的 `device-<SHA-256>` 文件。逐台配对并私下记录新增文件与设备对应关系。撤销时只移除对应设备的摘要文件，再重启网关使活动连接失效。不要公开摘要列表。
+- `private/`、`.secrets/`、`project.local.yml`、生成的 `Config/` 和证书均不进入版本控制。首次发布或提交前用 `git diff --cached` 核对暂存内容。
+- 若联通失败，先查私网 DNS、SSH 转发、网关证书和模型状态。重新运行 `xcodegen generate` 时记得带上 `--spec project.local.yml`，否则会恢复未配对的默认模板。

@@ -1,0 +1,90 @@
+name: hushtype
+x-model: &inference
+  image: vllm/vllm-openai:v0.23.0
+  restart: unless-stopped
+  user: "1000:1000"
+  networks: [private]
+  shm_size: 2g
+  security_opt: [no-new-privileges:true]
+  cap_drop: [ALL]
+  deploy:
+    resources:
+      reservations:
+        devices:
+          - driver: nvidia
+            device_ids: ["${HUSH_GPU:-0}"]
+            capabilities: [gpu]
+  environment:
+    HOME: /tmp
+    USER: hush
+    PYTHONPATH: /audio
+    LOGNAME: hush
+    TORCHINDUCTOR_CACHE_DIR: /tmp/inductor
+    HF_HUB_OFFLINE: "1"
+    VLLM_NO_USAGE_STATS: "1"
+    DO_NOT_TRACK: "1"
+    VLLM_LOGGING_LEVEL: WARNING
+    VLLM_LOG_STATS_INTERVAL: "600"
+    TOKENIZERS_PARALLELISM: "false"
+    CUDA_VISIBLE_DEVICES: "0"
+    PYTHONDONTWRITEBYTECODE: "1"
+  entrypoint: [vllm, serve]
+  # Discard inference-engine stderr too. Failure dumps can include tokens.
+  logging:
+    driver: none
+  ulimits:
+    core: 0
+  tmpfs:
+    - /tmp:uid=1000,gid=1000,size=5g,exec
+  healthcheck:
+    test: ["CMD", "python3", "-c", "import urllib.request; urllib.request.urlopen('http://127.0.0.1:8000/health',timeout=3)"]
+    interval: 20s
+    timeout: 5s
+    retries: 3
+    start_period: 180s
+services:
+  asr:
+    <<: *inference
+    volumes: ["../models/Qwen3-ASR-1.7B:/model:ro", "../vendor-asr:/audio:ro"]
+    command: [/model, --host, 0.0.0.0, --served-model-name, asr, --gpu-memory-utilization, "0.14",
+              --max-model-len, "4096", --max-num-seqs, "3", --enforce-eager, --disable-log-stats,
+              --disable-uvicorn-access-log, --no-enable-prefix-caching, --mm-processor-cache-gb, "0", --kv-cache-memory-bytes, "1073741824"]
+  editor:
+    <<: *inference
+    volumes: ["../models/Qwen3-4B-Instruct-2507:/model:ro"]
+    command: [/model, --host, 0.0.0.0, --served-model-name, editor, --gpu-memory-utilization, "0.17",
+              --max-model-len, "4096", --max-num-seqs, "3", --enforce-eager, --disable-log-stats,
+              --disable-uvicorn-access-log, --no-enable-prefix-caching, --kv-cache-memory-bytes, "1073741824"]
+  gateway:
+    image: vllm/vllm-openai:v0.23.0
+    restart: unless-stopped
+    entrypoint: [python3, -B, -m, server.gateway]
+    user: "1000:1000"
+    working_dir: /app
+    environment:
+      PYTHONPATH: /app/vendor
+      HOME: /tmp
+    volumes:
+      - .:/app/server:ro
+      - ../processing:/app/processing:ro
+      - ../vendor:/app/vendor:ro
+      - ../private:/private
+    networks:
+      private:
+        ipv4_address: 172.29.244.10
+    read_only: true
+    cap_drop: [ALL]
+    security_opt: [no-new-privileges:true]
+    ulimits:
+      core: 0
+    logging:
+      driver: local
+      options:
+        max-size: "1m"
+        max-file: "2"
+networks:
+  private:
+    internal: true
+    ipam:
+      config:
+        - subnet: 172.29.244.0/24

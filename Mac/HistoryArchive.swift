@@ -1,0 +1,91 @@
+import CryptoKit
+import Foundation
+import Security
+
+actor HistoryArchive {
+    struct Entry: Codable, Identifiable, Equatable {
+        let id: UUID
+        let date: Date
+        let text: String
+    }
+
+    private let folder: URL
+    private let key: () throws -> SymmetricKey
+
+    init(folder: URL = URL.applicationSupportDirectory.appendingPathComponent((Bundle.main.bundleIdentifier ?? "org.example.hushtype.mac") + "/History"),
+         key: @escaping () throws -> SymmetricKey = HistoryArchive.localKey) {
+        self.folder = folder
+        self.key = key
+    }
+
+    static func localKey() throws -> SymmetricKey {
+        let query: [String: Any] = [
+            kSecClass as String: kSecClassGenericPassword,
+            kSecAttrService as String: (Bundle.main.bundleIdentifier ?? "org.example.hushtype.mac") + ".history",
+            kSecAttrAccount as String: "local-v1",
+            kSecAttrSynchronizable as String: false
+        ]
+        var read = query
+        read[kSecReturnData as String] = true
+        var item: CFTypeRef?
+        let status = SecItemCopyMatching(read as CFDictionary, &item)
+        if status == errSecSuccess, let bytes = item as? Data, bytes.count == 32 {
+            return SymmetricKey(data: bytes)
+        }
+        guard status == errSecItemNotFound else { throw CocoaError(.fileReadNoPermission) }
+        let fresh = SymmetricKey(size: .bits256)
+        var add = query
+        add[kSecAttrAccessible as String] = kSecAttrAccessibleWhenUnlockedThisDeviceOnly
+        add[kSecValueData as String] = fresh.withUnsafeBytes { Data($0) }
+        guard SecItemAdd(add as CFDictionary, nil) == errSecSuccess else {
+            throw CocoaError(.fileWriteNoPermission)
+        }
+        return fresh
+    }
+
+    private func file(_ id: UUID) -> URL {
+        folder.appendingPathComponent(id.uuidString).appendingPathExtension("hush")
+    }
+
+    @discardableResult
+    func add(_ text: String, at date: Date = Date()) throws -> Entry {
+        let entry = Entry(id: UUID(), date: date, text: text)
+        let box = try AES.GCM.seal(JSONEncoder().encode(entry), using: key(),
+                                   authenticating: Data(entry.id.uuidString.utf8))
+        guard let bytes = box.combined else { throw CocoaError(.fileWriteUnknown) }
+        var directory = folder
+        try FileManager.default.createDirectory(at: directory, withIntermediateDirectories: true,
+                                                attributes: [.posixPermissions: 0o700])
+        var flags = URLResourceValues()
+        flags.isExcludedFromBackup = true
+        try directory.setResourceValues(flags)
+        let url = file(entry.id)
+        try bytes.write(to: url, options: .atomic)
+        try FileManager.default.setAttributes([.posixPermissions: 0o600], ofItemAtPath: url.path)
+        return entry
+    }
+
+    func read() throws -> (entries: [Entry], unreadable: Int) {
+        guard FileManager.default.fileExists(atPath: folder.path) else { return ([], 0) }
+        let files = try FileManager.default.contentsOfDirectory(at: folder, includingPropertiesForKeys: nil)
+            .filter { $0.pathExtension == "hush" }
+        guard !files.isEmpty else { return ([], 0) }
+        let secret = try key()
+        var entries: [Entry] = []
+        for url in files {
+            try Task.checkCancellation()
+            let name = url.deletingPathExtension().lastPathComponent
+            guard let data = try? Data(contentsOf: url),
+                  let box = try? AES.GCM.SealedBox(combined: data),
+                  let clear = try? AES.GCM.open(box, using: secret, authenticating: Data(name.utf8)),
+                  let entry = try? JSONDecoder().decode(Entry.self, from: clear),
+                  entry.id.uuidString == name else { continue }
+            entries.append(entry)
+        }
+        return (entries.sorted { $0.date > $1.date }, files.count - entries.count)
+    }
+
+    func remove(_ ids: [UUID]) throws {
+        for id in ids { try FileManager.default.removeItem(at: file(id)) }
+    }
+}

@@ -1,0 +1,151 @@
+name: HushType
+options:
+  bundleIdPrefix: org.example.hushtype
+  deploymentTarget:
+    macOS: "14.0"
+    iOS: "18.0"
+  createIntermediateGroups: true
+  groupSortPosition: top
+  xcodeVersion: "16.0"
+settings:
+  base:
+    MARKETING_VERSION: 1.0.0
+    CURRENT_PROJECT_VERSION: 1
+    SWIFT_VERSION: "5.0"
+    DEVELOPMENT_TEAM: ""
+    CODE_SIGN_STYLE: Automatic
+    ENABLE_USER_SCRIPT_SANDBOXING: YES
+    GENERATE_INFOPLIST_FILE: NO
+    SWIFT_EMIT_LOC_STRINGS: NO
+  configs:
+    Debug:
+      ENABLE_TESTABILITY: YES
+targets:
+  HushMac:
+    platform: macOS
+    type: application
+    sources:
+      - Mac
+      - Shared
+      - Resources
+      - path: processing
+        type: folder
+        buildPhase: resources
+      - path: .build/vendor
+        type: folder
+        buildPhase: resources
+    settings:
+      base:
+        PRODUCT_BUNDLE_IDENTIFIER: org.example.hushtype.mac
+        ASSETCATALOG_COMPILER_APPICON_NAME: AppIcon
+        ENABLE_HARDENED_RUNTIME: YES
+        ENABLE_APP_SANDBOX: NO
+    entitlements:
+      path: Config/Mac.entitlements
+      properties:
+        com.apple.security.device.audio-input: true
+    info:
+      path: Config/Mac-Info.plist
+      properties:
+        CFBundleDisplayName: 轻声
+        LSUIElement: true
+        LSMinimumSystemVersion: $(MACOSX_DEPLOYMENT_TARGET)
+        NSMicrophoneUsageDescription: 只在你开启听写时录音，通过私人连接或在本机识别。
+        HushHost: dictation.example.invalid
+        # Only this private host uses an app-pinned issuer. Code requires
+        # TLS, matches the full certificate and rejects all redirects.
+        NSAppTransportSecurity:
+          NSExceptionDomains:
+            dictation.example.invalid:
+              NSExceptionAllowsInsecureHTTPLoads: true
+              NSExceptionMinimumTLSVersion: TLSv1.3
+        NSLocalNetworkUsageDescription: 只连接你已配对的私人听写服务。
+  HushPhone:
+    platform: iOS
+    type: application
+    sources: [iOS, PhoneBridge, Shared, Resources]
+    dependencies:
+      - target: HushKeyboard
+        embed: true
+    settings:
+      base:
+        PRODUCT_BUNDLE_IDENTIFIER: org.example.hushtype
+        TARGETED_DEVICE_FAMILY: "1"
+        ASSETCATALOG_COMPILER_APPICON_NAME: AppIcon
+    entitlements:
+      path: Config/Phone.entitlements
+      properties:
+        keychain-access-groups:
+          - $(AppIdentifierPrefix)$(PRODUCT_BUNDLE_IDENTIFIER)
+          - $(AppIdentifierPrefix)org.example.hushtype.bridge
+    info:
+      path: Config/Phone-Info.plist
+      properties:
+        CFBundleDisplayName: 轻声
+        HushKeychainGroup: $(AppIdentifierPrefix)org.example.hushtype.bridge
+        UIBackgroundModes: [audio]
+        UILaunchScreen: {}
+        UISupportedInterfaceOrientations: [UIInterfaceOrientationPortrait]
+        NSMicrophoneUsageDescription: 仅在你主动开启听写后录音，停止后立即关闭麦克风。
+        HushHost: dictation.example.invalid
+        # Only this private host uses an app-pinned issuer. Code requires
+        # TLS, matches the full certificate and rejects all redirects.
+        NSAppTransportSecurity:
+          NSExceptionDomains:
+            dictation.example.invalid:
+              NSExceptionAllowsInsecureHTTPLoads: true
+              NSExceptionMinimumTLSVersion: TLSv1.3
+        NSLocalNetworkUsageDescription: 连接你配对的私人听写服务。
+        CFBundleURLTypes:
+          - CFBundleURLSchemes: [hushtype]
+            CFBundleURLName: org.example.hushtype
+  HushKeyboard:
+    platform: iOS
+    type: app-extension
+    sources: [Keyboard, PhoneBridge]
+    settings:
+      base:
+        PRODUCT_BUNDLE_IDENTIFIER: org.example.hushtype.keyboard
+        TARGETED_DEVICE_FAMILY: "1"
+        APPLICATION_EXTENSION_API_ONLY: YES
+        SKIP_INSTALL: YES
+    entitlements:
+      path: Config/Keyboard.entitlements
+      properties:
+        keychain-access-groups:
+          - $(AppIdentifierPrefix)$(PRODUCT_BUNDLE_IDENTIFIER)
+          - $(AppIdentifierPrefix)org.example.hushtype.bridge
+    info:
+      path: Config/Keyboard-Info.plist
+      properties:
+        CFBundleDisplayName: 轻声
+        HushKeychainGroup: $(AppIdentifierPrefix)org.example.hushtype.bridge
+        NSExtension:
+          NSExtensionPointIdentifier: com.apple.keyboard-service
+          NSExtensionPrincipalClass: $(PRODUCT_MODULE_NAME).KeyboardViewController
+          NSExtensionAttributes:
+            IsASCIICapable: false
+            PrefersRightToLeft: false
+            PrimaryLanguage: zh-Hans
+            RequestsOpenAccess: true
+  HushPhoneTests:
+    platform: iOS
+    type: bundle.unit-test
+    sources: [PhoneTests]
+    dependencies:
+      - target: HushPhone
+    settings:
+      base:
+        GENERATE_INFOPLIST_FILE: YES
+        PRODUCT_BUNDLE_IDENTIFIER: org.example.hushtype.tests
+        TARGETED_DEVICE_FAMILY: "1"
+schemes:
+  HushMac:
+    build:
+      targets: {HushMac: all}
+  HushPhone:
+    build:
+      targets: {HushPhone: all}
+    test:
+      targets:
+        - HushPhoneTests

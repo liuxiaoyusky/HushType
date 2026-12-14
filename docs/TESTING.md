@@ -1,0 +1,76 @@
+# 在没有私人数据的环境里验证轻声
+
+常规测试只用合成文本和测试控件，不需要真实聊天、用户录音或生产设备凭据。先在项目根目录准备环境。macOS 上的输入、录音测试与 Python 单元测试分开运行。
+
+## 文字处理和网关
+
+```sh
+python3 -m venv .build/test
+.build/test/bin/python -m pip install -r requirements-dev.txt
+.build/test/bin/python -B -m unittest discover -s tests -p 'test_*.py'
+```
+
+覆盖普通话改口、粤语日期、英文、中英混说、人名、否定、金额、模型超时、提示词注入、配对码过期、取消及分段合并。网关测试在回环地址使用模拟推理，不会联系真实模型。可另外运行 `docker compose -f server/compose.yaml config --quiet` 检查部署模板，无需启动容器。
+
+## 编译模板
+
+这些命令不安装应用。模板使用保留域名，不带任何服务证书。已生成个人配置时请将 `xcodegen generate` 换成 `xcodegen generate --spec project.local.yml`，避免本地工程恢复为模板。
+
+```sh
+.build/test/bin/python -m pip install --no-compile --target .build/vendor opencc-python-reimplemented==0.1.7
+xcodegen generate
+xcodebuild -project HushType.xcodeproj -scheme HushMac -configuration Release \
+  -destination 'platform=macOS,arch=arm64' -derivedDataPath .build/Xcode CODE_SIGNING_ALLOWED=NO build
+xcodebuild -project HushType.xcodeproj -scheme HushPhone -configuration Debug \
+  -destination 'generic/platform=iOS Simulator' -derivedDataPath .build/Xcode build
+```
+
+在 Xcode 的 HushPhone 方案里选一个 iPhone 模拟器，运行 `BridgeTests`。确认加密交接、取消、过期、一次取件、迟到结果和键盘进程更换都符合预期。真实麦克风与私网测试需要单独准备，没有在常规测试中启用。
+
+## Mac 控件
+
+```sh
+sh tests/check_mac.sh shortcuts
+sh tests/check_mac.sh history
+sh tests/check_mac.sh paste
+sh tests/check_mac.sh hud --snapshots
+sh tests/check_mac.sh input
+```
+
+回填测试需要测试宿主已经有辅助功能权限，且运行时处于解锁的桌面会话。测试会短暂聚焦一个独立窗口，请勿在测试过程中切换到其他应用。失去焦点时报错退出是预期行为。它会核对原生单行和多行框、深层 WebKit 编辑框、密码框、选区变化、无效写入、取消和只接受粘贴的控件。粘贴探针使用单独命名的测试剪贴板，不使用日常剪贴板。悬浮卡片快照只在 `.build/` 中生成。
+
+手工做兼容性检查时，用专用测试账号和无真实内容的草稿，关闭自动发送。每项都核对目标输入框中的实际结果，不用「已填入」提示代替验证。
+
+| 操作 | 预期 |
+| --- | --- |
+| 光标放在两段文字之间，或只选中中间几个字 | 保留两端，替换选区一次，不发送 |
+| 开录时无输入框，结束前点选同一个窗口内的可写位置 | 在选定位置填入一次 |
+| 录音中出现其他弹窗，结束前回到原位置 | 录音继续。输入位置匹配时填入 |
+| 切换应用、光标、窗口，或结束时仍停在密码框 | 新位置不接收文字，结果保留在轻声 |
+| 编辑器未确认写入 | 不自动重试。保留全文与复制入口，避免双写 |
+| 自动粘贴期间发生新的复制 | 不用旧内容覆盖新复制的内容 |
+
+## Mac 本机识别
+
+先按 [README](../README.md) 安装本机模型。语音合成使用 macOS 的 Tingting、Sinji 和 Samantha。`say` 只朗读仓库内的虚构例句并将合成文件写入忽略目录。完整长句验收需要本机 Ollama 已加载可用的 `qwen3.5:9b`，模型冷启动或超时会使文字退回基础整理。
+
+```sh
+python3 -B scripts/make_samples.py
+export HUSH_APP="$PWD/.build/Xcode/Build/Products/Release/HushMac.app"
+sh tests/check_mac.sh offline
+python3 -B tests/smoke_offline.py
+```
+
+`offline` 测试还模拟连接迟迟没有应答的回环服务器、44.1/48 kHz 输入转换和取消。`smoke_offline.py` 会检查合成短句、静音、长段落、重复和否定。两者都不打开麦克风。
+
+## 可选的私网验证
+
+只在自己维护的测试服务运行。先按[自建说明](SELF_HOSTING.md)核对公钥证书，准备临时的管理员导入文件 `.secrets/mac.onetime`，权限 0600。请勿复制生产用户的设备凭据来运行测试。
+
+```sh
+export HUSH_HOST=voice.your-private-network.test
+.build/test/bin/python -B scripts/provision.py .secrets/test-device
+.build/test/bin/python -B tests/smoke_private.py
+```
+
+测试只取 `.build/samples/` 的合成语音，检查无凭据请求被拒绝、取消不返回文字、最终结果和结束到返回耗时。测试后按自己的设备记录撤销测试授权并清理临时凭据。不要把测试录音或私有配置附在公开问题里。

@@ -1,0 +1,361 @@
+import CryptoKit
+import UIKit
+
+final class KeyboardViewController: UIInputViewController {
+    private struct Anchor {
+        let request: UUID
+        var document: UUID
+        let recipient: Curve25519.KeyAgreement.PrivateKey
+        var leftForApp = false
+        var returnCandidate: UUID?
+        var recordingController: ObjectIdentifier?
+        var deliveryController: ObjectIdentifier?
+    }
+
+    private struct Presentation: Equatable {
+        let title: String
+        var hint = ""
+        var buttonIcon = "mic.fill"
+        var canPress = false
+        var isRecording = false
+        var canCancel = false
+        var retry = false
+        var confirmHere = false
+
+        static let ready = Presentation(title: "点击说话", canPress: true)
+        static let checking = Presentation(title: "正在连接轻声", buttonIcon: "ellipsis")
+        static let unavailable = Presentation(
+            title: "暂未取得完全访问", hint: "已开启？点按钮重试，或切走再切回轻声。",
+            buttonIcon: "arrow.clockwise", canPress: true, retry: true
+        )
+        static let disconnected = Presentation(
+            title: "暂时无法连接轻声", hint: "请打开轻声 App，再返回重试。",
+            buttonIcon: "arrow.clockwise", canPress: true, retry: true
+        )
+    }
+
+    // Keep the key and destination in this keyboard process only, even if UIKit recreates its view.
+    private static var anchor: Anchor?
+    private var bridge: PhoneBridge?
+    private var timer: Timer?
+    private var active = false
+    private var presentation: Presentation?
+    private var feedback: (String, Date)?
+
+    private lazy var panel = KeyboardPanel { [weak self] in self?.sendKey($0) }
+    private var checkUntil = Date.distantPast
+    private var keyboardHeight: NSLayoutConstraint!
+
+    override func viewDidLoad() {
+        super.viewDidLoad()
+        inputView?.allowsSelfSizing = true
+        hasDictationKey = true
+        panel.frame = view.bounds
+        panel.autoresizingMask = [.flexibleWidth, .flexibleHeight]
+        view.addSubview(panel)
+        panel.microphone.addTarget(self, action: #selector(microphonePressed), for: .touchUpInside)
+        panel.cancel.addTarget(self, action: #selector(cancelPressed), for: .touchUpInside)
+        panel.backspace.addTarget(self, action: #selector(eraseKey), for: .touchUpInside)
+        panel.globe.addTarget(self, action: #selector(handleInputModeList(from:with:)), for: .allTouchEvents)
+        keyboardHeight = view.heightAnchor.constraint(equalToConstant: 272)
+        keyboardHeight.priority = UILayoutPriority(999)
+        keyboardHeight.isActive = true
+        render(.checking)
+    }
+
+    override func viewWillLayoutSubviews() {
+        super.viewWillLayoutSubviews()
+        panel.globe.isHidden = !needsInputModeSwitchKey
+        keyboardHeight.constant = traitCollection.verticalSizeClass == .compact ? 195 : 272
+    }
+
+    override func viewDidAppear(_ animated: Bool) {
+        super.viewDidAppear(animated)
+        hasDictationKey = true
+        active = true
+        // UIKit can first attach the extension before publishing its permission.
+        checkUntil = Date().addingTimeInterval(0.6)
+        panel.showVoice()
+        bridge = hasFullAccess ? try? PhoneBridge() : nil
+        refresh()
+        let poll = Timer(timeInterval: 0.2, repeats: true) { [weak self] _ in
+            Task { @MainActor [weak self] in self?.refresh() }
+        }
+        timer?.invalidate()
+        timer = poll
+        RunLoop.main.add(poll, forMode: .common)
+    }
+
+    override func viewWillDisappear(_ animated: Bool) {
+        active = false
+        timer?.invalidate()
+        timer = nil
+        if Self.anchor?.recordingController == ObjectIdentifier(self) {
+            discardAnchor()
+        } else if Self.anchor?.recordingController == nil {
+            Self.anchor?.leftForApp = true
+        }
+        super.viewWillDisappear(animated)
+    }
+
+    override func textWillChange(_ textInput: (any UITextInput)?) {
+        inputChanged()
+    }
+
+    override func selectionWillChange(_ textInput: (any UITextInput)?) {
+        inputChanged()
+    }
+
+    override func textDidChange(_ textInput: (any UITextInput)?) {
+        rejectDifferentDocument()
+    }
+
+    override func selectionDidChange(_ textInput: (any UITextInput)?) {
+        rejectDifferentDocument()
+    }
+
+    // On return, UIKit replays the selection as it attaches a new document proxy.
+    // Keep the finish button inactive until that initial synchronization settles.
+    private var attaching: Bool {
+        Self.anchor?.leftForApp == true && Self.anchor?.recordingController == nil && Date() < checkUntil
+    }
+
+    private func inputChanged() {
+        guard active, !attaching, Self.anchor != nil else { return }
+        discardAnchor()
+        show("输入位置已变化，本次听写已取消。")
+    }
+
+    private func rejectDifferentDocument() {
+        guard active, !attaching, let anchor = Self.anchor,
+              textDocumentProxy.documentIdentifier != (anchor.returnCandidate ?? anchor.document) else {
+            return
+        }
+        discardAnchor()
+        show("已切换输入框，本次听写已取消。")
+    }
+
+    private func refresh() {
+        guard active, view.window != nil else { return }
+        guard hasFullAccess else {
+            if bridge == nil && Date() < checkUntil {
+                render(.checking)
+                return
+            }
+            discardAnchor()
+            bridge = nil
+            feedback = nil
+            render(.unavailable)
+            return
+        }
+        if bridge == nil { bridge = try? PhoneBridge() }
+        guard let bridge else {
+            render(.disconnected)
+            return
+        }
+
+        guard var anchor = Self.anchor else {
+            renderIdle()
+            return
+        }
+        if attaching {
+            render(Presentation(title: "正在连接输入框", buttonIcon: "ellipsis", canCancel: true))
+            return
+        }
+        do {
+            guard let exchange = try bridge.current(), exchange.id == anchor.request else {
+                discardAnchor()
+                show("本次听写已取消或超时。")
+                return
+            }
+            // iOS can assign a new document ID when it recreates the keyboard
+            // during the requested round trip, even in the very same field.
+            let current = textDocumentProxy.documentIdentifier
+            if current != (anchor.returnCandidate ?? anchor.document) {
+                guard exchange.phase == .awaitingReturn, anchor.leftForApp,
+                      anchor.recordingController == nil else {
+                    rejectDifferentDocument()
+                    return
+                }
+                anchor.returnCandidate = current
+            }
+            switch exchange.phase {
+            case .requested:
+                render(Presentation(
+                    title: "打开轻声 App",
+                    hint: "打开后再回到这个输入框",
+                    buttonIcon: "arrow.up.forward.app",
+                    canCancel: true
+                ))
+            case .starting:
+                render(Presentation(
+                    title: "正在准备录音",
+                    buttonIcon: "ellipsis",
+                    canCancel: true
+                ))
+            case .awaitingReturn:
+                guard anchor.leftForApp else { return }
+                guard try bridge.transition(
+                    anchor.request, from: .awaitingReturn, to: .recording, lifetime: PhoneBridge.recordingWindow
+                ) else { return }
+                fallthrough
+            case .recording:
+                anchor.recordingController = ObjectIdentifier(self)
+                Self.anchor = anchor
+                render(Presentation(
+                    title: "正在听",
+                    hint: anchor.returnCandidate == nil ? "说完点对勾" : "请确认当前输入框",
+                    buttonIcon: "checkmark",
+                    canPress: true,
+                    isRecording: true,
+                    canCancel: true,
+                    confirmHere: anchor.returnCandidate != nil
+                ))
+            case .stopRequested, .processing:
+                render(Presentation(
+                    title: "正在整理",
+                    hint: "请留在这个输入框",
+                    buttonIcon: "ellipsis",
+                    canCancel: true
+                ))
+            case .failed:
+                discardAnchor()
+                show(exchange.failure?.message ?? "本次听写已结束。")
+            case .completed:
+                guard anchor.deliveryController == ObjectIdentifier(self) else {
+                    discardAnchor()
+                    show("原输入框已离开，本次听写已取消。")
+                    return
+                }
+                let text = try bridge.takeResult(anchor.request, recipient: anchor.recipient)
+                Self.anchor = nil
+                guard let text, !text.isEmpty, active, view.window != nil,
+                      textDocumentProxy.documentIdentifier == anchor.document else {
+                    show("听写结果已失效。")
+                    return
+                }
+                textDocumentProxy.insertText(text)
+                show("", title: "听写完成")
+            }
+        } catch {
+            discardAnchor()
+            show("听写连接已中断，请再试一次。")
+        }
+    }
+
+    @objc private func microphonePressed() {
+        guard active, view.window != nil else { return }
+        if presentation?.retry == true {
+            bridge = nil
+            checkUntil = Date().addingTimeInterval(0.6)
+            refresh()
+            return
+        }
+        guard hasFullAccess, let bridge else {
+            refresh()
+            return
+        }
+        if var anchor = Self.anchor {
+            guard (anchor.returnCandidate ?? anchor.document) == textDocumentProxy.documentIdentifier else {
+                rejectDifferentDocument()
+                return
+            }
+            if let candidate = anchor.returnCandidate {
+                guard presentation?.confirmHere == true else { return }
+                anchor.document = candidate
+                anchor.returnCandidate = nil
+            }
+            do {
+                guard try bridge.transition(
+                    anchor.request, from: .recording, to: .stopRequested,
+                    lifetime: PhoneBridge.processingWindow
+                ) else {
+                    refresh()
+                    return
+                }
+                anchor.deliveryController = ObjectIdentifier(self)
+                Self.anchor = anchor
+            } catch {
+                discardAnchor()
+                show("无法完成听写，请再试一次。")
+                return
+            }
+        } else {
+            let anchor = Anchor(
+                request: UUID(), document: textDocumentProxy.documentIdentifier,
+                recipient: Curve25519.KeyAgreement.PrivateKey()
+            )
+            do {
+                try bridge.request(id: anchor.request, recipientKey: anchor.recipient.publicKey)
+                Self.anchor = anchor
+                feedback = nil
+            } catch PhoneBridge.BridgeError.busy {
+                show("上一次听写尚未结束，可稍后再试。")
+                return
+            } catch {
+                show("无法与轻声 App 连接。")
+                return
+            }
+        }
+        refresh()
+    }
+
+    @objc private func cancelPressed() {
+        discardAnchor()
+        show("已取消听写。")
+    }
+
+    private func discardAnchor() {
+        if let anchor = Self.anchor {
+            Self.anchor = nil
+            try? bridge?.discard(anchor.request)
+        }
+    }
+
+    private func show(_ message: String, title: String = "轻声听写") {
+        feedback = (message, Date().addingTimeInterval(6))
+        render(Presentation(title: title, hint: message, canPress: true))
+    }
+
+    private func renderIdle() {
+        if let (message, expires) = feedback, expires > Date() {
+            // Preserve a just-displayed completion or error title until its hint expires.
+            if presentation?.hint != message {
+                render(Presentation(title: "轻声听写", hint: message, canPress: true))
+            }
+        } else {
+            feedback = nil
+            render(.ready)
+        }
+    }
+
+    private func sendKey(_ text: String) {
+        if Self.anchor != nil { cancelPressed() }
+        textDocumentProxy.insertText(text)
+    }
+
+    @objc private func eraseKey() {
+        if Self.anchor != nil { cancelPressed() }
+        textDocumentProxy.deleteBackward()
+    }
+
+    private func render(_ next: Presentation) {
+        guard next != presentation else { return }
+        presentation = next
+        panel.headline.text = next.title
+        panel.detail.text = next.hint
+        panel.setCancellable(next.canCancel)
+        let button = panel.microphone
+        let symbol = UIImage.SymbolConfiguration(pointSize: next.confirmHere ? 16 : 26, weight: .semibold)
+        button.setTitle(next.confirmHere ? "  填入这里" : nil, for: .normal)
+        button.titleLabel?.font = .systemFont(ofSize: 17, weight: .semibold)
+        button.setImage(UIImage(systemName: next.buttonIcon, withConfiguration: symbol), for: .normal)
+        button.tintColor = next.canPress ? .systemBackground : .label
+        button.backgroundColor = next.canPress ? .label : .label.withAlphaComponent(0.12)
+        button.isEnabled = next.canPress
+        button.accessibilityLabel = next.retry ? "重新检查" : next.isRecording ? "完成听写" :
+            (next.canPress ? "开始听写" : next.title)
+        if next.confirmHere { button.accessibilityLabel = "完成并填入这里" }
+        button.accessibilityHint = next.isRecording ? "关闭麦克风并把文字填入当前输入框" : nil
+    }
+}
