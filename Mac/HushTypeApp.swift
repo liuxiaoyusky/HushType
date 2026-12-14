@@ -187,10 +187,15 @@ final class HushTypeDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate, N
         guard let recording = utterance, recording.id == id, !status.isEmpty else { return }
         var detail = status
         if processing == nil && !recording.preview {
-            let route = status == "已连接私有服务" ? "私有服务" : status
+            let route: String
+            switch status {
+            case "已连接私有服务": route = "私有服务"
+            case "连接私有服务…": route = "连接中"
+            default: route = status.hasPrefix("本机处理") ? "本机处理" : status
+            }
             if !setup.accessibility { detail = "未授权辅助功能 · 仅预览" }
             else if recording.target != nil { detail = "已定位输入框 · " + route }
-            else if recording.emptyWindow != nil { detail = "结束前点选输入框 · " + route }
+            else if recording.emptyWindow != nil { detail = "请点选输入框 · " + route }
             else { detail = "未找到输入框 · " + route }
         }
         hud.show(.init(mode: processing == nil ? .recording : .processing, status: detail))

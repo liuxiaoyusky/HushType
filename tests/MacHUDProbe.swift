@@ -23,11 +23,13 @@ struct MacHUDProbe {
                 }
                 print("Passed:", name, Int(panel.frame.width), Int(panel.frame.height))
             }
-            hud.show(.init(mode: .recording, status: "已连接私有服务"))
+            hud.show(.init(mode: .recording, status: "已定位输入框 · 私有服务"))
             for peak: Int16 in [500, 1500, 8500, 4200, 2800, 12500, 7800, 2600, 1200] {
                 hud.meter([peak].withUnsafeBytes { Data($0) })
             }
             await check("recording")
+            hud.show(.init(mode: .recording, status: "请点选输入框 · 本机处理"))
+            await check("choose-input")
             hud.show(.init(mode: .processing, status: "本机处理 · 正在识别"))
             await check("processing")
             hud.show(.completed(sentence, inserted: true))

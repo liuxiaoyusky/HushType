@@ -4,9 +4,9 @@
 <p align="center">Private dictation for macOS and iPhone. Run on a Mac or connect to your own GPU server.</p>
 <p align="center"><a href="#先在-mac-上用">Mac 入门</a> · <a href="docs/SELF_HOSTING.md">自建服务与 iPhone</a> · <a href="docs/TESTING.md">测试</a> · <a href="ROADMAP.md">路线图</a> · <a href="LICENSE">Apache 2.0</a></p>
 
-| Mac 听写结果 | iPhone 键盘 |
+| Mac 录音与回填 | iPhone 键盘 |
 | :---: | :---: |
-| <img src="docs/images/mac-result.png" alt="Mac 结果卡显示已填入及完整例句，提供展开和复制按钮" width="400"> | <img src="docs/images/iphone-keyboard.png" alt="轻声 iPhone 语音键盘，麦克风居中" width="295"> |
+| <img src="docs/images/mac-recording.png" alt="正在听，已定位输入框并连接私有服务" width="325"><br><br><img src="docs/images/mac-result.png" alt="Mac 结果卡显示已填入及完整例句，提供展开和复制按钮" width="400"> | <img src="docs/images/iphone-keyboard.png" alt="轻声 iPhone 语音键盘，麦克风居中" width="295"> |
 
 ## 说完会得到什么
 
@@ -46,7 +46,7 @@ open HushType.xcodeproj
 
 1. 在 Xcode 选择 **HushMac → My Mac**，使用自己的 Apple Development 身份运行。
 2. 在菜单栏波形图标打开「设置与使用说明」，授权麦克风。需要自动填入时，再为轻声开启辅助功能。可以先用「开始试音」检查文字。
-3. 点进输入框，轻按一次 **Fn / 🌐** 开始，看到录音条再说话。再按一次结束，**Esc** 取消。快捷键冲突时可用 **Control + Option + 空格**。按键由其他软件占用时请在对应软件里自行调整。
+3. 点进输入框，轻按一次 **Fn / 🌐** 开始，看到录音条再说话。看到「请点选输入框」时，结束前点进原窗口的输入框。再按一次结束，**Esc** 取消。快捷键冲突时可用 **Control + Option + 空格**。按键由其他软件占用时请在对应软件里自行调整。
 4. 想让长句整理更自然，可在本机 Ollama 准备 `qwen3.5:9b`。仅访问 `127.0.0.1:11434`，模型不可用时保留基础整理。Mac 本地识别使用 SenseVoiceSmall。
 
 Mac 一次最多 5 分钟。录音中弹窗出现时可以继续说，结束前回到原位置。若开始时没有输入框，结束前可以在原窗口点选一个。无法确认写入时，浮窗保留全文和复制按钮。先看一眼光标处，避免重复粘贴。
