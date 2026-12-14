@@ -13,6 +13,54 @@ BPS = 2 * RATE
 MAX_SECONDS = 300
 LANGS = {"cantonese": "yue", "chinese": "zh", "english": "en"}
 
+_QUOTED = re.compile(r'“[^”]*”|「[^」]*」|『[^』]*』|"[^"]*"|‘[^’]*’|(?:^|(?<=\s))\x27[^\x27]*\x27')
+
+# These sounds only justify replaying the audio. Text alone cannot distinguish
+# an English subscription name from an instruction to look more closely.
+_PLAN_SOUND = re.compile(
+    r"(?P<lead>头杆|頭桿)?靠近看(?!看)"
+    r"|(?<![a-z0-9_-])(?:卡丁|扣丁|carding|cording|poaching|putting|calling|coating)\s*plan(?![a-z0-9_-])",
+    re.I,
+)
+_PLAN_CONTEXT = re.compile(
+    r"额度|額度|用量|用咗[几幾]多|用了多少|[试試][用下]|订阅|訂閱|续费|續費|重置|开通|開通|套餐"
+    r"|(?<![a-z])(?:token|API)(?![a-z])", re.I
+)
+
+
+def _plan_ambiguity(text):
+    match = _PLAN_SOUND.search(text)
+    if not match or not re.search(r"[\u3400-\u9fff]", text):
+        return None
+    if _QUOTED.search(text) or re.search(r"://|www\.|@|`", text, re.I):
+        return None
+    sound = match[0].lower()
+    before = text[:match.start()].rstrip()
+    if match["lead"] and before and not before.endswith(("个", "個")):
+        return None
+    if sound == "靠近看" and not re.search(r"(?<![们們哋])[一二两兩三四五六七八九十几幾\d][个個]$", before):
+        return None
+    if sound.startswith("calling") and re.search(r"[电電][话話]|通[话話]|[话話][费費]", text):
+        return None
+    if sound.startswith(("靠近看", "calling", "putting", "coating")) and not _PLAN_CONTEXT.search(text):
+        return None
+    return match
+
+
+def _confirm_plan(text, match, replay):
+    # The ASR can switch sentence-final period style when it hears English.
+    if text.endswith(("。", ".")) and replay.endswith(("。", ".")):
+        replay = replay[:-1] + text[-1]
+    before, after = text[:match.start()].rstrip(), text[match.end():].lstrip()
+    if not replay.startswith(before) or not replay.endswith(after):
+        return text
+    term = replay[len(before):len(replay)-len(after)].strip(" ").lower()
+    # Never introduce "token" unless the first pass heard its syllables too.
+    if term == "coding plan" or (match["lead"] and term == "token coding plan"):
+        return replay
+    return text
+
+
 def wav_data(pcm):
     out = io.BytesIO()
     with wave.open(out, "wb") as f:
@@ -47,11 +95,13 @@ async def chat(http, model, messages, tokens, timeout):
             raise ValueError("truncated")
         return answer["message"]["content"]
 
-async def _transcribe(http, pcm, timeout):
+async def _transcribe(http, pcm, timeout, context=""):
     audio = base64.b64encode(wav_data(pcm)).decode("ascii")
     messages = [{"role":"user","content":[
         {"type":"audio_url","audio_url":{"url":"data:audio/wav;base64,"+audio}}
     ]}]
+    if context:
+        messages.insert(0, {"role":"system", "content":context})
     answer = await chat(http, "asr", messages, 512, timeout)
     return split_result(answer)
 
@@ -67,6 +117,20 @@ async def recognize(http, pcm, timeout=24):
     if len(pcm) < BPS // 6 or not any(pcm):
         return "", "auto"
     text, lang = await _transcribe(http, pcm, timeout)
+    match = _plan_ambiguity(text)
+    if match:
+        try:
+            replay, _ = await _transcribe(http, pcm, min(timeout, 3), "coding plan")
+            confirmed = _confirm_plan(text, match, replay)
+            # Coating is a distinct technical term. A hint alone is too weak.
+            if confirmed != text and match[0].lower().startswith("coating"):
+                audio = await asyncio.to_thread(_resample, pcm, 105)
+                unprompted, _ = await _transcribe(http, audio, min(timeout, 3))
+                if _confirm_plan(text, match, unprompted) != confirmed:
+                    return text, lang
+            text = confirmed
+        except Exception:
+            pass
     # A hesitating Cantonese speaker can get a spurious Mandarin negation.
     # Require both independent speed variants to hear the same pause and
     # agree on every other character. Never remove a negation on text alone.

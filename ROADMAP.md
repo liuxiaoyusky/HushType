@@ -26,7 +26,7 @@
 ## 持续改进 · 少改专有名词，少打扰
 
 - **本机词典**。参考[本地用户词典](https://shandianshuo.featurebase.app/p/ben-di-yong-hu-ci-dian)与[词典未生效](https://shandianshuo.featurebase.app/p/yong-hu-ci-dian-bu-qi-zuo-yong)。先支持手动维护人名、产品名和大小写。词条可删除、可测试，不自动抓取通讯录或聊天记录。
-- **三语混说**。参考[中英混说](https://shandianshuo.featurebase.app/p/neng-fou-zhi-chi-zhong-ying-wen-hun-he-shu)与[繁体输出](https://shandianshuo.featurebase.app/p/ke-yi-zhi-yuan-fan-ti-zhong-wen-shu-chu)。持续补充句内换语、粤语日期、货币、缩写和专名回归样例。记录误改率，避免把「聽日」改成「今日」。
+- **三语混说**。参考[中英混说](https://shandianshuo.featurebase.app/p/neng-fou-zhi-chi-zhong-ying-wen-hun-he-shu)与[繁体输出](https://shandianshuo.featurebase.app/p/ke-yi-zhi-yuan-fan-ti-zhong-wen-shu-chu)。GPU 服务已支持对疑似 coding plan 的近音片段[复听确认](docs/TESTING.md#中英文混说)。继续补充粤语日期、货币、缩写和专名的样例，分别记录漏听与误改。
 - **资源与留存**。参考[录音留存选择](https://shandianshuo.featurebase.app/p/xi-wang-neng-zeng-jia-xuan-xiangrang-yong-hu-xuan)、[存储增长](https://shandianshuo.featurebase.app/p/macos-cun-chu-zhan-yong-lei-ji)和[麦克风空闲开销](https://shandianshuo.featurebase.app/p/hou-tai-kong-xian-shi-mei-ban-miao-cha-xun)。保留默认不存音频的做法，增加历史空间统计、保留时长选择和空闲功耗测试。
 
 ## 一直保留的边界
