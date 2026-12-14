@@ -1,0 +1,139 @@
+{
+  "machine": "Apple M1 Max",
+  "release": "6c1d831",
+  "config": "sherpa-onnx SenseVoiceSmall INT8 CPU, in-memory pipe to draft, rules only; no network",
+  "cold_start": {
+    "sample": "zh",
+    "audio_s": 5.474,
+    "duration_s": 5.80693,
+    "draft": "我们明天下午四点半见吧。"
+  },
+  "runs": [
+    {
+      "sample": "zh",
+      "audio_s": 5.474,
+      "duration_s": 2.02112,
+      "draft": "我们明天下午四点半见吧。"
+    },
+    {
+      "sample": "mix",
+      "audio_s": 4.248,
+      "duration_s": 0.97295,
+      "draft": "这个 project 我还没确认，先不要发给客户。"
+    },
+    {
+      "sample": "yue",
+      "audio_s": 4.669,
+      "duration_s": 1.42276,
+      "draft": "我聽日應該係冇時間過嚟，唔好幫我改時間。"
+    },
+    {
+      "sample": "en",
+      "audio_s": 5.089,
+      "duration_s": 1.70594,
+      "draft": "Let's meet on Thursday, please do not send the invite yet."
+    },
+    {
+      "sample": "zh",
+      "audio_s": 5.474,
+      "duration_s": 1.46009,
+      "draft": "我们明天下午四点半见吧。"
+    },
+    {
+      "sample": "mix",
+      "audio_s": 4.248,
+      "duration_s": 0.81334,
+      "draft": "这个 project 我还没确认，先不要发给客户。"
+    },
+    {
+      "sample": "yue",
+      "audio_s": 4.669,
+      "duration_s": 0.97307,
+      "draft": "我聽日應該係冇時間過嚟，唔好幫我改時間。"
+    },
+    {
+      "sample": "en",
+      "audio_s": 5.089,
+      "duration_s": 0.77942,
+      "draft": "Let's meet on Thursday, please do not send the invite yet."
+    },
+    {
+      "sample": "zh",
+      "audio_s": 5.474,
+      "duration_s": 0.74119,
+      "draft": "我们明天下午四点半见吧。"
+    },
+    {
+      "sample": "mix",
+      "audio_s": 4.248,
+      "duration_s": 0.82082,
+      "draft": "这个 project 我还没确认，先不要发给客户。"
+    },
+    {
+      "sample": "yue",
+      "audio_s": 4.669,
+      "duration_s": 1.25427,
+      "draft": "我聽日應該係冇時間過嚟，唔好幫我改時間。"
+    },
+    {
+      "sample": "en",
+      "audio_s": 5.089,
+      "duration_s": 1.21609,
+      "draft": "Let's meet on Thursday, please do not send the invite yet."
+    },
+    {
+      "sample": "zh",
+      "audio_s": 5.474,
+      "duration_s": 1.07218,
+      "draft": "我们明天下午四点半见吧。"
+    },
+    {
+      "sample": "mix",
+      "audio_s": 4.248,
+      "duration_s": 1.44712,
+      "draft": "这个 project 我还没确认，先不要发给客户。"
+    },
+    {
+      "sample": "yue",
+      "audio_s": 4.669,
+      "duration_s": 0.74549,
+      "draft": "我聽日應該係冇時間過嚟，唔好幫我改時間。"
+    },
+    {
+      "sample": "en",
+      "audio_s": 5.089,
+      "duration_s": 0.89323,
+      "draft": "Let's meet on Thursday, please do not send the invite yet."
+    },
+    {
+      "sample": "zh",
+      "audio_s": 5.474,
+      "duration_s": 1.06823,
+      "draft": "我们明天下午四点半见吧。"
+    },
+    {
+      "sample": "mix",
+      "audio_s": 4.248,
+      "duration_s": 0.93394,
+      "draft": "这个 project 我还没确认，先不要发给客户。"
+    },
+    {
+      "sample": "yue",
+      "audio_s": 4.669,
+      "duration_s": 0.84159,
+      "draft": "我聽日應該係冇時間過嚟，唔好幫我改時間。"
+    },
+    {
+      "sample": "en",
+      "audio_s": 5.089,
+      "duration_s": 1.51697,
+      "draft": "Let's meet on Thursday, please do not send the invite yet."
+    }
+  ],
+  "median_s": 1.02065,
+  "p95_s": 1.70594,
+  "range_s": [
+    0.74119,
+    2.02112
+  ]
+}

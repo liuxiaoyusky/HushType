@@ -1,0 +1,172 @@
+<!doctype html>
+<html lang="zh-Hans">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width,initial-scale=1">
+  <meta name="theme-color" content="#ffffff">
+  <meta name="referrer" content="no-referrer">
+  <meta http-equiv="Content-Security-Policy" content="default-src 'self'; base-uri 'none'; object-src 'none'; form-action 'none'; connect-src 'none'; frame-src 'none'">
+  <title>轻声 HushType · 开源的私人语音输入</title>
+  <meta name="description" content="轻声去掉口头禅、整理改口，把话填回原输入框。支持普通话、粤语和英语。Mac 可以离线听写，iPhone 可连接自建服务。">
+  <meta property="og:title" content="说错了？接着说。｜轻声 HushType">
+  <meta property="og:description" content="开源的私人语音输入。Mac 本机离线听写，iPhone 连接你自己的服务器。">
+  <meta property="og:type" content="website">
+  <meta property="og:image" content="https://skyliu.tech/HushType/media/poster.jpg">
+  <meta name="twitter:card" content="summary_large_image">
+  <link rel="icon" href="icon.svg" type="image/svg+xml">
+  <link rel="preload" as="image" href="media/valley.webp">
+  <link rel="stylesheet" href="site.css">
+  <script src="site.js" defer></script>
+</head>
+<body id="top">
+<svg class="sprites" aria-hidden="true" xmlns="http://www.w3.org/2000/svg">
+  <symbol id="mark" viewBox="0 0 36 36">
+    <path d="M3 14v10M10.5 7v22M25.5 10v16M33 14v8" stroke-width="4.6"/>
+    <path d="M18 3v30m7.5-.7v.1" stroke="var(--accent, currentColor)" stroke-width="4.6"/>
+  </symbol>
+  <symbol id="git" viewBox="0 0 24 24"><path fill="currentColor" stroke="none" d="M12 .61A11.64 11.64 0 0 0 8.32 23.3c.58.11.8-.24.8-.55v-2.17c-3.26.7-3.94-1.36-3.94-1.36-.53-1.34-1.3-1.7-1.3-1.7-1.05-.72.08-.7.08-.7 1.16.08 1.78 1.19 1.78 1.19 1.05 1.76 2.72 1.26 3.39.96.11-.74.41-1.26.74-1.55-2.6-.29-5.32-1.3-5.32-5.79 0-1.27.46-2.32 1.2-3.13-.12-.29-.51-1.49.12-3.1 0 0 .98-.32 3.2 1.2a10.88 10.88 0 0 1 5.85 0c2.22-1.52 3.2-1.2 3.2-1.2.64 1.61.24 2.81.12 3.1.75.81 1.2 1.86 1.2 3.13 0 4.5-2.73 5.49-5.33 5.78.42.36.79 1.06.79 2.15v3.19c0 .31.2.67.79.55A11.64 11.64 0 0 0 12 .61Z"/></symbol>
+  <symbol id="go" viewBox="0 0 24 24"><path d="M5 19 19 5M6 5h13v13"/></symbol>
+  <symbol id="chevron" viewBox="0 0 24 24"><path d="m6 9 6 6 6-6"/></symbol>
+  <symbol id="play" viewBox="0 0 24 24"><path d="M7 5a1.3 1.3 0 0 1 2-1l11 7a1.24 1.24 0 0 1 0 2L9 20a1.3 1.3 0 0 1-2-1z" stroke="none" fill="currentColor"/></symbol>
+  <symbol id="pause" viewBox="0 0 24 24"><path d="M8 5v14m8-14v14" stroke-width="4"/></symbol>
+  <symbol id="mic" viewBox="0 0 24 24"><rect x="8.2" y="2" width="7.6" height="13" rx="3.8"/><path d="M4.8 11a7.2 7.2 0 1 0 14.4 0M12 18.2V22"/></symbol>
+  <symbol id="copy" viewBox="0 0 24 24"><rect x="9" y="8" width="12" height="13" rx="3"/><path d="M5.5 15.8C4 15.5 3 14.6 3 13V5.8A2.8 2.8 0 0 1 5.8 3h6.8c1.6 0 2.5 1 2.8 2.4"/></symbol>
+  <symbol id="tick" viewBox="0 0 24 24"><path d="m4 12 5 5L20 6"/></symbol>
+  <symbol id="close" viewBox="0 0 24 24"><path d="m6 6 12 12m0-12L6 18"/></symbol>
+</svg>
+<a class="skip" href="#main">跳到正文</a>
+<header>
+  <nav class="mast" aria-label="主导航">
+    <a class="wordmark" href="#top" aria-label="轻声 HushType 首页">
+      <svg class="logo" aria-hidden="true"><use href="#mark"/></svg>轻声 <span>HushType</span>
+    </a>
+    <div class="links" id="navlinks">
+      <a href="#demo">听写演示</a>
+      <a href="#start">安装与部署</a>
+      <a href="#faq">常见问题</a>
+    </div>
+    <a class="git" href="https://github.com/liuxiaoyusky/HushType"><svg aria-hidden="true"><use href="#git"/></svg>GitHub <svg class="arrow" aria-hidden="true"><use href="#go"/></svg></a>
+    <button class="menu" aria-label="展开菜单" aria-controls="navlinks" aria-expanded="false"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M3 8h18M3 16h18"/></svg></button>
+  </nav>
+</header>
+<main id="main">
+  <section class="intro" aria-labelledby="claim">
+    <h1 id="claim">说错了？接着说。</h1>
+    <p>轻声是 Mac 和 iPhone 上的开源语音输入工具。<br>去掉口头禅，听懂改口，直接填回输入框。</p>
+    <div class="actions">
+      <a class="primary" href="#start">开始使用 <svg aria-hidden="true"><use href="#chevron"/></svg></a>
+      <a class="watch" id="watch" href="media/film.mp4" aria-haspopup="dialog"><svg aria-hidden="true"><use href="#play"/></svg>观看演示 <span>0:48</span></a>
+    </div>
+  </section>
+  <section class="interactive" id="demo" aria-label="听写整理前后对比">
+    <div class="valley">
+      <div class="sample">
+        <div class="spoken">
+          <span class="mic"><svg aria-hidden="true"><use href="#mic"/></svg></span>
+          <div><span class="sr">说出来的原话</span><p id="original"><del>嗯，那个，</del>我们明天下午<del>三点，不对，</del>四点半见吧。</p></div>
+        </div>
+        <div class="draft">
+          <svg class="logo" aria-hidden="true"><use href="#mark"/></svg>
+          <div class="answer" aria-live="polite" aria-atomic="true"><span class="sr">轻声整理后</span><p id="result">我们明天下午<span><mark>四点半</mark>见吧。</span></p></div>
+          <button id="copy-result" class="copy" aria-label="复制整理后的文字" title="复制整理后的文字"><svg aria-hidden="true"><use href="#copy"/></svg></button>
+        </div>
+        <button class="replay" id="replay" type="button" aria-label="播放改口示例原声">
+          <span class="play"><svg aria-hidden="true"><use href="#play"/></svg></span>
+          <svg class="waveform" viewBox="0 0 88 32" aria-hidden="true">
+            <path d="M2 14v4M8 11v10M14 13v6M20 6v20M26 2v28M32 10v12M38 7v18M44 12v8M50 9v14M56 4v24M62 11v10M68 8v16M74 12v8M80 10v12M86 14v4"/>
+          </svg>
+          <span id="sound-label">听原声</span>
+        </button>
+        <audio id="spoken-audio" preload="none" src="media/change.mp3"></audio>
+      </div>
+    </div>
+    <div class="examples" role="group" aria-label="选择示例">
+      <button aria-pressed="true" data-example="change">临时改口</button>
+      <button aria-pressed="false" data-example="list">列出清单</button>
+      <button aria-pressed="false" data-example="yue">粤语口语</button>
+      <button aria-pressed="false" data-example="mix">中英混说</button>
+    </div>
+    <p class="demo-note" id="demo-note">示例使用合成语音，网页不会打开你的麦克风。</p>
+  </section>
+  <section class="local" aria-labelledby="local-title">
+    <div class="local-copy">
+      <h2 id="local-title">断了网，<br>也能听写。</h2>
+      <p>在 Mac 上装好模型，按一下 <kbd>fn</kbd> 开始说话，再按一下就能得到草稿。录音在本机处理，最后由你点发送。</p>
+      <a href="#start" class="text-action">查看本机安装步骤 <svg aria-hidden="true"><use href="#chevron"/></svg></a>
+    </div>
+    <figure>
+      <img src="media/devices.webp" alt="Mac 上的本机录音条和 iPhone 上的轻声语音键盘" loading="lazy" width="1600" height="1040">
+    </figure>
+  </section>
+  <section class="speed" aria-labelledby="speed-title">
+    <p class="timer"><strong>1.02</strong> 秒</p>
+    <div>
+      <h3 id="speed-title">本机识别与基础整理的中位耗时</h3>
+      <p>M1 Max 上测试 20 次，每段合成语音长 4.2–5.5 秒。已预热，未启用 Ollama，不含回填时间。<a href="media/benchmark.json">查看测试数据</a></p>
+    </div>
+  </section>
+  <section class="start" id="start" aria-labelledby="start-title">
+    <h2 id="start-title">在哪里用轻声？</h2>
+    <p class="intro-note">目前提供开源代码，Mac 和 iPhone 客户端都需要用 Xcode 构建。</p>
+    <div class="install">
+      <div class="choices" role="group" aria-label="选择安装方式">
+        <button aria-pressed="true" data-option="local"><svg viewBox="0 0 24 24" aria-hidden="true"><rect x="3.5" y="4" width="17" height="13.5" rx="2"/><path d="M1 20.5h22"/></svg>Mac 本机</button>
+        <button aria-pressed="false" data-option="phone"><svg viewBox="0 0 24 24" aria-hidden="true"><rect x="5.5" y="1.8" width="13" height="20.4" rx="3.2"/><path d="M10.5 19h3"/></svg>iPhone 键盘</button>
+        <button aria-pressed="false" data-option="host"><svg viewBox="0 0 24 24" aria-hidden="true"><rect x="2" y="3" width="20" height="7.5" rx="2"/><rect x="2" y="13.5" width="20" height="7.5" rx="2"/><path d="M6 6.7h.2M6 17.2h.2"/></svg>自建服务</button>
+      </div>
+      <div class="guides" aria-live="polite">
+        <article id="local" class="guide">
+          <h3>只用一台 Mac 就能开始</h3>
+          <p>需要 Apple 芯片、macOS 14 或更高版本、Xcode 和 XcodeGen。第一次联网下载模型后，可离线使用。</p>
+          <ol><li>从 GitHub 获取源码，按指南安装 SenseVoiceSmall。</li><li>选择自己的开发团队，在 Xcode 中运行 HushMac。</li><li>打开麦克风和辅助功能权限，在输入框按 Fn 试说一句。</li></ol>
+          <a class="text-action" href="https://github.com/liuxiaoyusky/HushType#先在-mac-上用">打开 Mac 安装指南 <svg aria-hidden="true"><use href="#go"/></svg></a>
+        </article>
+        <article id="phone" class="guide" hidden>
+          <h3>在手机键盘上发起听写</h3>
+          <p>需要 iOS 18 或更高版本，以及能连接的自建服务。麦克风由轻声主 App 控制，键盘负责回填。</p>
+          <ol><li>先配置自建服务，再用 Xcode 安装主 App 和键盘。</li><li>在「账号与连接」完成配对或接受邀请。在系统设置里添加轻声键盘并允许完全访问。</li><li>点键盘麦克风，按提示打开主 App 录音，再回到原来的输入框。</li></ol>
+          <a class="text-action" href="https://github.com/liuxiaoyusky/HushType/blob/main/docs/SELF_HOSTING.md#4-安装手机与键盘">查看 iPhone 配对步骤 <svg aria-hidden="true"><use href="#go"/></svg></a>
+        </article>
+        <article id="host" class="guide" hidden>
+          <h3>把识别和整理交给自己的主机</h3>
+          <p>可以用常开的 Mac 或 Linux 主机，也可以在 Linux GPU 服务器上部署 Qwen3-ASR 和 Qwen3。</p>
+          <ol><li>选择本地语音引擎。部署分支也支持 FunASR 和可选的 Ollama。</li><li>用自己的私网或受保护的 HTTPS 网关连接服务。</li><li>个人设备可配对，好友可接受邀请，企业可配置飞书登录。</li></ol>
+          <a class="text-action" href="https://github.com/liuxiaoyusky/HushType/blob/6c1d8310d167eac439caf129455794c83eeffad1/docs/DEPLOYMENT.md">查看部署指南（PR #6）<svg aria-hidden="true"><use href="#go"/></svg></a>
+        </article>
+      </div>
+    </div>
+  </section>
+  <section id="faq" class="faq" aria-labelledby="faq-title">
+    <h2 id="faq-title">常见问题</h2>
+    <details><summary>录音和文字会去哪里？</summary>
+      <p>Mac 本机模式在这台电脑上完成听写。连接自建服务时，录音加密传到你指定的主机处理。Mac 上的听写历史加密保存在本机，可在菜单栏查看或删除。这个官网只展示预录示例，不接收录音。</p>
+    </details>
+    <details><summary>能在微信、飞书和浏览器里输入吗？</summary>
+      <p>Mac 会尝试写入当前输入框。部分应用需要允许临时粘贴，轻声会尝试恢复原剪贴板。第三方剪贴板工具可能留存内容，聊天应用也可能同步草稿。轻声不会替你按发送键。</p>
+    </details>
+    <details><summary>可以混着说普通话、粤语和英语吗？</summary>
+      <p>可以。普通话优先使用简体字，粤语保留口语并使用繁体字，英文保留原文。发出之前，建议核对人名、数字和日期。</p>
+    </details>
+    <details><summary>iPhone 也能断网听写吗？</summary>
+      <p>目前离线识别只支持 Mac。iPhone 要能连到已配对的服务，连接失败时不会把录音留在手机上等待重传。受系统限制，有时需要打开主 App 再返回。</p>
+    </details>
+    <details><summary>需要订阅吗？有哪些版本？</summary>
+      <p>轻声源码使用 <a href="https://github.com/liuxiaoyusky/HushType/blob/main/LICENSE">Apache 2.0 许可证</a>，不需要订阅。目前有 Mac 和 iPhone 源码版，未提供 Windows 或 Android 客户端。模型许可、主机和网络成本由部署者自行确认。</p>
+    </details>
+  </section>
+</main>
+<footer>
+  <a href="#top" class="wordmark"><svg class="logo" aria-hidden="true"><use href="#mark"/></svg>轻声 <span>HushType</span></a>
+  <div><a href="https://github.com/liuxiaoyusky/HushType">GitHub</a><a href="https://github.com/liuxiaoyusky/HushType/issues">反馈问题</a><a href="#top">回到顶部 ↑</a></div>
+</footer>
+<dialog id="film" aria-label="轻声产品介绍">
+  <button class="close" aria-label="关闭视频"><svg aria-hidden="true"><use href="#close"/></svg></button>
+  <video preload="none" playsinline controls poster="media/poster.jpg" aria-label="轻声介绍视频，48 秒">
+    <source src="media/film.mp4" type="video/mp4">
+    <track kind="captions" srclang="zh" label="中文" src="media/zh.vtt">
+    <a href="media/film.mp4">直接播放视频</a>
+  </video>
+</dialog>
+<p class="feedback" role="status" aria-live="polite"></p>
+</body>
+</html>
