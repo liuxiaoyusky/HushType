@@ -9,6 +9,9 @@ case "${1-}" in
   access)
     xcrun swiftc -swift-version 5 -parse-as-library Shared/MemberAccess.swift tests/MacAccessProbe.swift -o .build/AccessProbe
     exec .build/AccessProbe ;;
+  dictionary)
+    xcrun swiftc -swift-version 5 -parse-as-library Mac/HistoryArchive.swift Mac/PersonalDictionary.swift tests/MacDictionaryProbe.swift -o .build/DictionaryProbe
+    exec .build/DictionaryProbe ;;
   history)
     xcrun swiftc -swift-version 5 -parse-as-library Mac/HistoryArchive.swift tests/MacHistoryProbe.swift -o .build/HistoryProbe
     exec .build/HistoryProbe ;;
@@ -51,5 +54,5 @@ with socket.socket() as stalled:
     sys.exit(subprocess.run([sys.argv[1]], env=env, timeout=180).returncode)
 PY
     ;;
-  *) echo 'usage: sh tests/check_mac.sh input|offline|hud|shortcuts|history|paste|access|stream' >&2; exit 2 ;;
+  *) echo 'usage: sh tests/check_mac.sh input|offline|hud|shortcuts|history|dictionary|paste|access|stream' >&2; exit 2 ;;
 esac

@@ -32,6 +32,7 @@ final class HushTypeDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate, N
     private var setupWindow: NSWindow?
     private var resultWindow: NSWindow?
     private var historyWindow: NSWindow?
+    private var dictionaryWindow: NSWindow?
     private var currentArchive: HistoryArchive?
     private var history: HistoryArchive? {
         let scope = MemberAccount.current?.scope
@@ -59,6 +60,7 @@ final class HushTypeDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate, N
         setup.reinsertAvailable = shortcuts.canReinsert
         setup.functionKeyAvailable = shortcuts.installFunctionKey()
         setup.showHistory = { [weak self] in self?.openHistory() }
+        setup.showDictionary = { [weak self] in self?.openDictionary() }
         setup.tryVoice = { [weak self] in
             guard let self else { return }
             if self.utterance == nil { self.start(preview: true) }
@@ -121,6 +123,7 @@ final class HushTypeDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate, N
         }
         menu.addItem(.separator())
         menu.addItem(menuItem("听写历史…", #selector(openHistory)))
+        menu.addItem(menuItem("个人词典…", #selector(openDictionary)))
         menu.addItem(menuItem("设置与使用说明…", #selector(openSetup), key: ","))
         menu.addItem(menuItem("账号与连接…", #selector(openPairing)))
         menu.addItem(.separator())
@@ -260,13 +263,17 @@ final class HushTypeDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate, N
         updateMenuIcon()
     }
 
-    private func complete(_ result: String, id: UUID, target: InputTarget?) async {
+    private func complete(_ raw: String, id: UUID, target: InputTarget?) async {
         guard let recording = utterance, recording.id == id else { return }
-        guard !result.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty else {
+        guard !raw.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty else {
             clearUtterance()
             showIssue("没有识别到文字。")
             return
         }
+        guard let archive = history else { discardUtterance(); return }
+        let result = await archive.applyingDictionary(to: raw)
+        guard utterance?.id == id, !Task.isCancelled else { return }
+        guard history === archive else { discardUtterance(); return }
         let destination = target?.canInsert() == true ? target : nil
         let inserted = await destination?.insert(result, allowTemporaryPaste:setup.allowTemporaryPaste) == true
         guard utterance?.id == id else { return }
@@ -426,6 +433,25 @@ final class HushTypeDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate, N
         setup.showingPairing = true
     }
 
+    @objc private func openDictionary() {
+        guard let history else { openPairing(); return }
+        if dictionaryWindow == nil {
+            let window = NSWindow(contentRect: .zero, styleMask: [.titled, .closable, .resizable],
+                                  backing: .buffered, defer: false)
+            window.title = "轻声 · 个人词典"
+            window.isReleasedWhenClosed = false
+            window.delegate = self
+            window.isRestorable = false
+            window.sharingType = .none
+            window.contentViewController = NSHostingController(rootView: PersonalDictionaryView(archive: history))
+            window.setContentSize(NSSize(width: 580, height: 510))
+            window.center()
+            dictionaryWindow = window
+        }
+        NSApp.activate()
+        dictionaryWindow?.makeKeyAndOrderFront(nil)
+    }
+
     @objc private func openHistory() {
         guard let history else { openPairing(); return }
         if historyWindow == nil {
@@ -468,6 +494,9 @@ final class HushTypeDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate, N
     }
 
     func windowWillClose(_ notification: Notification) {
+        if let window = notification.object as? NSWindow, dictionaryWindow === window {
+            dictionaryWindow = nil
+        }
         if let window = notification.object as? NSWindow, historyWindow === window {
             historyWindow = nil
         }
@@ -488,6 +517,7 @@ final class HushTypeDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate, N
         TemporaryPaste.current?.restore()
         resultWindow?.close()
         historyWindow?.close()
+        dictionaryWindow?.close()
     }
 
     @objc nonisolated private func audioChanged(_ notification: Notification) {
