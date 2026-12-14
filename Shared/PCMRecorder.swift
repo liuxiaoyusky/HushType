@@ -6,14 +6,50 @@ import Foundation
 final class PCMRecorder {
     private let engine = AVAudioEngine()
     private var active = false
+    private let lock = NSLock()
+    private var receiver: ((AVAudioPCMBuffer) -> Void)?
+
+    // Each utterance owns its converter and callback. A delayed buffer cannot
+    // become part of the next utterance. With no receiver the tap reads nothing.
+    func route(to onFrame: @escaping (Data) -> Void) throws {
+        let convert = try Self.frameConverter(from: engine.inputNode.outputFormat(forBus: 0))
+        lock.withLock {
+            receiver = { [weak self] input in
+                guard let frame = convert(input) else { return }
+                DispatchQueue.main.async {
+                    if self?.active == true { onFrame(frame) }
+                }
+            }
+        }
+    }
+
+    func pauseInput() {
+        lock.withLock { receiver = nil }
+    }
 
     func start(onFrame: @escaping (Data) -> Void) throws {
         guard !active else { throw HushError.audio }
+        try route(to: onFrame)
+        try prepareInput()
+    }
+
+    var isRunning: Bool { active && engine.isRunning }
+
+    func prepareInput() throws {
+        guard !active else { throw HushError.audio }
         let node = engine.inputNode
         let source = node.outputFormat(forBus: 0)
-        try Self.install(on: node, format: source) { [weak self] frame in
-            DispatchQueue.main.async {
-                if self?.active == true { onFrame(frame) }
+        guard source.sampleRate > 0, source.channelCount > 0 else { throw HushError.audio }
+        let size = AVAudioFrameCount(ceil(source.sampleRate / 10))
+        if #available(macOS 27.0, iOS 27.0, *) {
+            try node.installAudioTap(onBus: 0, bufferSize: size, format: source) { [weak self] input, _ in
+                guard let self, let receive = self.lock.withLock({ self.receiver }) else { return }
+                receive(AVAudioPCMBuffer(copying: input))
+            }
+        } else {
+            node.installTap(onBus: 0, bufferSize: size, format: source) { [weak self] input, _ in
+                guard let self, let receive = self.lock.withLock({ self.receiver }) else { return }
+                receive(input)
             }
         }
         active = true
@@ -23,21 +59,6 @@ final class PCMRecorder {
         } catch {
             stop()
             throw HushError.audio
-        }
-    }
-
-    static func install(on node: AVAudioNode, format: AVAudioFormat,
-                        receive: @escaping (Data) -> Void) throws {
-        let convert = try frameConverter(from: format)
-        let size = AVAudioFrameCount(ceil(format.sampleRate / 10))
-        if #available(macOS 27.0, iOS 27.0, *) {
-            try node.installAudioTap(onBus: 0, bufferSize: size, format: format) { input, _ in
-                if let frame = convert(AVAudioPCMBuffer(copying: input)) { receive(frame) }
-            }
-        } else {
-            node.installTap(onBus: 0, bufferSize: size, format: format) { input, _ in
-                if let frame = convert(input) { receive(frame) }
-            }
         }
     }
 
@@ -67,6 +88,7 @@ final class PCMRecorder {
 
     func stop() {
         guard active else { return }
+        pauseInput()
         active = false
         engine.inputNode.removeTap(onBus: 0)
         engine.stop()

@@ -5,10 +5,12 @@ import Security
 // These timers live only in the keyboard process. They never extend a bridge lease.
 struct KeyboardHandoff: Equatable {
     enum Action { case waiting, open, manual }
-    private enum State: Equatable { case pending(TimeInterval), opening(TimeInterval), manual }
+    private enum State: Equatable { case pending(TimeInterval), inPlace(TimeInterval), opening(TimeInterval), manual }
     private var state: State
 
-    init(now: TimeInterval) { state = .pending(now) }
+    init(now: TimeInterval, inPlace: Bool = false) {
+        state = inPlace ? .inPlace(now) : .pending(now)
+    }
 
     mutating func next(at now: TimeInterval, returned: Bool, retry: Bool = false) -> Action {
         if !retry {
@@ -18,6 +20,11 @@ struct KeyboardHandoff: Equatable {
                 // from an old tap if iOS suspended or replaced the keyboard.
                 guard !returned, now - start < 1 else { state = .manual; return .manual }
                 if now - start < 0.24 { return .waiting }
+            case .inPlace(let start):
+                // A solid mic promises not to take the user out of the chat.
+                if !returned, now - start < PhoneBridge.inPlaceWindow { return .waiting }
+                state = .manual
+                return .manual
             case .opening(let start):
                 if now - start < 1.2 { return .waiting }
                 state = .manual
@@ -48,8 +55,13 @@ struct KeyboardReturn {
     }
 }
 
+private protocol ExpiringBridgeItem: Codable, Equatable {
+    var expires: Date { get }
+}
+
 struct PhoneBridge {
     static let activationWindow: TimeInterval = 25
+    static let inPlaceWindow: TimeInterval = 1
     static let recordingWindow: TimeInterval = 90
     static let processingWindow: TimeInterval = 40
     static let deliveryWindow: TimeInterval = 12
@@ -74,7 +86,7 @@ struct PhoneBridge {
     }
 
     enum Phase: String, Codable {
-        case requested, starting, awaitingReturn, recording, stopRequested, processing, completed, failed
+        case requested, starting, awaitingReturn, returned, recording, stopRequested, processing, completed, failed
     }
 
     struct Envelope: Codable, Equatable {
@@ -82,13 +94,31 @@ struct PhoneBridge {
         let ciphertext: Data
     }
 
-    struct Exchange: Codable, Equatable {
+    struct Exchange: ExpiringBridgeItem {
         let id: UUID
         let recipientKey: Data
+        var standbyID: UUID?
         var phase: Phase
         var expires: Date
         var failure: Failure?
         var envelope: Envelope?
+    }
+
+    // An idle lease holds no result, identity, recording or private key.
+    struct Standby: ExpiringBridgeItem {
+        let id: UUID
+        let expires: Date
+
+        init(seconds: TimeInterval) {
+            id = UUID()
+            expires = Date().addingTimeInterval(seconds)
+        }
+
+        func accepts(_ tap: Exchange, now: Date = Date()) -> Bool {
+            let remaining = tap.expires.timeIntervalSince(now)
+            return tap.phase == .requested && tap.standbyID == id && now < expires &&
+                remaining > 0 && remaining <= PhoneBridge.inPlaceWindow
+        }
     }
 
     enum BridgeError: Error {
@@ -107,12 +137,27 @@ struct PhoneBridge {
         _ = try current()
     }
 
-    func request(id: UUID, recipientKey: Curve25519.KeyAgreement.PublicKey) throws {
+    func standby() throws -> Standby? {
+        try withRecord(account: "keyboard-standby") { (value: inout Standby?) in value }
+    }
+
+    func publish(_ mode: Standby) throws {
+        try withRecord(account: "keyboard-standby") { (value: inout Standby?) in value = mode }
+    }
+
+    func dismiss(_ id: UUID) throws {
+        try withRecord(account: "keyboard-standby") { (value: inout Standby?) in
+            if value?.id == id { value = nil }
+        }
+    }
+
+    func request(id: UUID, recipientKey: Curve25519.KeyAgreement.PublicKey, standbyID: UUID? = nil) throws {
         try withExchange { current in
             guard current == nil else { throw BridgeError.busy }
+            let lifetime = standbyID == nil ? Self.activationWindow : Self.inPlaceWindow
             current = Exchange(
-                id: id, recipientKey: recipientKey.rawRepresentation,
-                phase: .requested, expires: Date().addingTimeInterval(Self.activationWindow)
+                id: id, recipientKey: recipientKey.rawRepresentation, standbyID: standbyID,
+                phase: .requested, expires: Date().addingTimeInterval(lifetime)
             )
         }
     }
@@ -126,7 +171,7 @@ struct PhoneBridge {
     func discardInterruptedJob() throws {
         try withExchange { current in
             switch current?.phase {
-            case .starting, .awaitingReturn, .recording, .stopRequested, .processing:
+            case .starting, .awaitingReturn, .returned, .recording, .stopRequested, .processing:
                 current = nil
             default: break
             }
@@ -203,9 +248,17 @@ struct PhoneBridge {
         )
     }
 
+    private func withExchange<T>(_ update: (inout Exchange?) throws -> T) throws -> T {
+        try withRecord(account: "utterance", update)
+    }
+
     // Compare the revision in the same Keychain operation as the write or
     // deletion. The host and extension may both try to expire a transaction.
-    private func withExchange<T>(_ update: (inout Exchange?) throws -> T) throws -> T {
+    private func withRecord<Item: ExpiringBridgeItem, T>(
+        account: String, _ update: (inout Item?) throws -> T
+    ) throws -> T {
+        var query = self.query
+        query[kSecAttrAccount as String] = account
         var read = query
         read[kSecReturnAttributes as String] = true
         read[kSecReturnData as String] = true
@@ -214,7 +267,7 @@ struct PhoneBridge {
         guard found == errSecSuccess || found == errSecItemNotFound else { throw BridgeError.unavailable }
         let row = item as? [String:Any]
         let data = row?[kSecValueData as String] as? Data
-        let previous = data.flatMap { try? JSONDecoder().decode(Exchange.self, from: $0) }
+        let previous = data.flatMap { try? JSONDecoder().decode(Item.self, from: $0) }
         var current = previous.flatMap { $0.expires > Date() ? $0 : nil }
         let value = try update(&current)
         guard current != previous || (found == errSecSuccess && previous == nil) else { return value }

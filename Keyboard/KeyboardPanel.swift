@@ -5,6 +5,7 @@ final class KeyboardPanel: UIView {
     let detail = UILabel()
     let microphone = UIButton(type: .system)
     let cancel = UIButton(type: .system)
+    let disconnect = UIButton(type: .system)
     let globe = UIButton(type: .system)
     let backspace = UIButton(type: .system)
     private let mark = UIImageView(image: UIImage(systemName: "waveform"))
@@ -20,7 +21,7 @@ final class KeyboardPanel: UIView {
     init(insert: @escaping (String) -> Void) {
         self.insert = insert
         super.init(frame: .zero)
-        for item in [mark, brand, modes, cancel, headline, microphone, detail, globe, backspace, comma, space, period] {
+        for item in [mark, brand, modes, cancel, disconnect, headline, microphone, detail, globe, backspace, comma, space, period] {
             addSubview(item)
         }
         mark.tintColor = .label
@@ -46,6 +47,8 @@ final class KeyboardPanel: UIView {
         microphone.accessibilityIdentifier = "Hush.Microphone"
         microphone.layer.cornerCurve = .continuous
         configure(cancel, symbol: "xmark", label: "取消听写")
+        configure(disconnect, symbol: "power", label: "关闭连续听写")
+        disconnect.isHidden = true
         configure(globe, symbol: "globe", label: "切换键盘")
         configure(backspace, symbol: "delete.left", label: "删除")
         configure(comma, title: "，", label: "逗号", input: "，")
@@ -130,6 +133,7 @@ final class KeyboardPanel: UIView {
         brand.frame = CGRect(x: left + 28, y: top, width: 60, height: 36)
         modes.frame = CGRect(x: right - 144, y: top, width: 144, height: 36)
         place(cancel, right - 44, top, 44, 44)
+        place(disconnect, left + 72, top - 3, 44, 44)
         place(microphone, mid - width / 2, micY - micHeight / 2, width, micHeight)
         let maxLabelWidth = compact ? right - left - 290 : right - left
         headline.frame = CGRect(x: mid - maxLabelWidth / 2, y: microphone.frame.minY - (compact ? 25 : 36),

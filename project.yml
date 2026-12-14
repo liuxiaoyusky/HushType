@@ -86,7 +86,7 @@ targets:
         UIBackgroundModes: [audio]
         UILaunchScreen: {}
         UISupportedInterfaceOrientations: [UIInterfaceOrientationPortrait]
-        NSMicrophoneUsageDescription: 仅在你主动开启听写后录音，停止后立即关闭麦克风。
+        NSMicrophoneUsageDescription: 在你点按听写时收音。开启连续听写后，等待时静音，超时或手动关闭后释放麦克风。
         HushHost: dictation.example.invalid
         # Only this private host uses an app-pinned issuer. Code requires
         # TLS, matches the full certificate and rejects all redirects.

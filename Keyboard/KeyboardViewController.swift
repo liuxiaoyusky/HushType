@@ -8,6 +8,7 @@ final class KeyboardViewController: UIInputViewController {
         var document: UUID
         let recipient: Curve25519.KeyAgreement.PrivateKey
         var leftForApp = false
+        var standbyID: UUID?
         var handoff = KeyboardHandoff(now: ProcessInfo.processInfo.systemUptime)
         var returnCandidate: UUID?
         var recordingController: ObjectIdentifier?
@@ -25,7 +26,7 @@ final class KeyboardViewController: UIInputViewController {
         var confirmHere = false
         var openApp = false
 
-        static let ready = Presentation(title: "点击说话", canPress: true)
+        static let ready = Presentation(title: "点击开启听写", hint: "返回聊天框再说", buttonIcon: "mic", canPress: true)
         static let connecting = Presentation(title: "正在接通", buttonIcon: "ellipsis", canCancel: true)
         static let manual = Presentation(
             title: "还没接通", hint: "也可从主屏幕打开轻声，再返回这里",
@@ -50,6 +51,7 @@ final class KeyboardViewController: UIInputViewController {
     private var uptime: TimeInterval { ProcessInfo.processInfo.systemUptime }
     private var active = false
     private var presentation: Presentation?
+    private var standby: PhoneBridge.Standby?
     private var feedback: (String, Date)?
 
     private lazy var panel = KeyboardPanel { [weak self] in self?.sendKey($0) }
@@ -73,6 +75,7 @@ final class KeyboardViewController: UIInputViewController {
         ])
         panel.microphone.addTarget(self, action: #selector(microphonePressed), for: .touchUpInside)
         panel.cancel.addTarget(self, action: #selector(cancelPressed), for: .touchUpInside)
+        panel.disconnect.addTarget(self, action: #selector(disconnectPressed), for: .touchUpInside)
         panel.backspace.addTarget(self, action: #selector(eraseKey), for: .touchUpInside)
         panel.globe.addTarget(self, action: #selector(handleInputModeList(from:with:)), for: .allTouchEvents)
         render(.checking)
@@ -114,7 +117,8 @@ final class KeyboardViewController: UIInputViewController {
         poll?.cancel()
         poll = nil
         returning = nil
-        if Self.anchor?.recordingController == ObjectIdentifier(self) {
+        if Self.anchor?.recordingController == ObjectIdentifier(self) ||
+            (Self.anchor?.standbyID != nil && Self.anchor?.recordingController == nil) {
             discardAnchor()
         } else if Self.anchor?.recordingController == nil {
             Self.anchor?.leftForApp = true
@@ -163,6 +167,10 @@ final class KeyboardViewController: UIInputViewController {
 
     private func refresh(retryOpen: Bool = false) {
         guard active, view.window != nil else { return }
+        if Self.anchor != nil || !hasFullAccess {
+            standby = nil
+            panel.disconnect.isHidden = true
+        }
         guard hasFullAccess else {
             if Date() < checkUntil {
                 render(.checking)
@@ -191,7 +199,11 @@ final class KeyboardViewController: UIInputViewController {
         do {
             guard let exchange = try bridge.current(), exchange.id == anchor.request else {
                 discardAnchor()
-                show("本次听写已取消或超时。")
+                if anchor.standbyID != nil && anchor.recordingController == nil {
+                    renderIdle()
+                } else {
+                    show("本次听写已取消或超时。")
+                }
                 return
             }
             // iOS can assign a new document ID when it recreates the keyboard
@@ -208,6 +220,11 @@ final class KeyboardViewController: UIInputViewController {
             switch exchange.phase {
             case .requested:
                 let action = anchor.handoff.next(at: uptime, returned: anchor.leftForApp, retry: retryOpen)
+                if action == .manual, anchor.standbyID != nil {
+                    discardAnchor()
+                    renderIdle()
+                    return
+                }
                 Self.anchor = anchor
                 render(action == .manual ? .manual : .connecting)
                 if action == .open { openHost(for: anchor) }
@@ -220,9 +237,14 @@ final class KeyboardViewController: UIInputViewController {
             case .awaitingReturn:
                 guard anchor.leftForApp else { render(.connecting); return }
                 guard try bridge.transition(
-                    anchor.request, from: .awaitingReturn, to: .recording, lifetime: PhoneBridge.recordingWindow
+                    anchor.request, from: .awaitingReturn, to: .returned, lifetime: PhoneBridge.activationWindow
                 ) else { return }
-                fallthrough
+                anchor.recordingController = ObjectIdentifier(self)
+                Self.anchor = anchor
+                notify_post(PhoneBridge.wakeName(anchor.request))
+                render(.connecting)
+            case .returned:
+                render(.connecting)
             case .recording:
                 anchor.recordingController = ObjectIdentifier(self)
                 Self.anchor = anchor
@@ -259,7 +281,8 @@ final class KeyboardViewController: UIInputViewController {
                     return
                 }
                 textDocumentProxy.insertText(text)
-                show("", title: "听写完成")
+                feedback = nil
+                renderIdle()
             }
         } catch {
             discardAnchor()
@@ -326,14 +349,17 @@ final class KeyboardViewController: UIInputViewController {
                 return
             }
         } else {
+            let mode = standby
             let anchor = Anchor(
                 request: UUID(), document: textDocumentProxy.documentIdentifier,
-                recipient: Curve25519.KeyAgreement.PrivateKey()
+                recipient: Curve25519.KeyAgreement.PrivateKey(), standbyID: mode?.id,
+                handoff: KeyboardHandoff(now: uptime, inPlace: mode != nil)
             )
             do {
-                try bridge.request(id: anchor.request, recipientKey: anchor.recipient.publicKey)
+                try bridge.request(id: anchor.request, recipientKey: anchor.recipient.publicKey, standbyID: mode?.id)
                 Self.anchor = anchor
                 feedback = nil
+                if let mode { notify_post(PhoneBridge.wakeName(mode.id)) }
             } catch PhoneBridge.BridgeError.busy {
                 show("上一次听写尚未结束，可稍后再试。")
                 return
@@ -347,7 +373,16 @@ final class KeyboardViewController: UIInputViewController {
 
     @objc private func cancelPressed() {
         discardAnchor()
-        show("已取消听写。")
+        feedback = nil
+        renderIdle()
+    }
+
+    @objc private func disconnectPressed() {
+        guard let standby, Self.anchor == nil else { return }
+        try? bridge?.dismiss(standby.id)
+        notify_post(PhoneBridge.wakeName(standby.id))
+        feedback = nil
+        refresh()
     }
 
     private func discardAnchor() {
@@ -355,23 +390,32 @@ final class KeyboardViewController: UIInputViewController {
             Self.anchor = nil
             try? bridge?.discard(anchor.request)
             notify_post(PhoneBridge.wakeName(anchor.request))
+            if let id = anchor.standbyID {
+                try? bridge?.dismiss(id)
+                notify_post(PhoneBridge.wakeName(id))
+            }
         }
     }
 
-    private func show(_ message: String, title: String = "轻声听写") {
-        feedback = (message, Date().addingTimeInterval(message.isEmpty ? 1 : 6))
-        render(Presentation(title: title, hint: message, canPress: true))
+    private func show(_ message: String) {
+        feedback = (message, Date().addingTimeInterval(4))
+        renderIdle()
     }
 
     private func renderIdle() {
+        standby = try? bridge?.standby()
+        panel.disconnect.isHidden = standby == nil
         if let (message, expires) = feedback, expires > Date() {
-            // Preserve a just-displayed completion or error title until its hint expires.
-            if presentation?.hint != message {
-                render(Presentation(title: "轻声听写", hint: message, canPress: true))
-            }
+            render(Presentation(title: "轻声听写", hint: message,
+                                buttonIcon: standby == nil ? "mic" : "mic.fill", canPress: true))
         } else {
             feedback = nil
-            render(.ready)
+            if let standby {
+                let remaining = max(1, Int(ceil(standby.expires.timeIntervalSinceNow)))
+                render(Presentation(title: "点击说话", hint: "已静音 · 连续听写还剩 \(remaining) 秒", canPress: true))
+            } else {
+                render(.ready)
+            }
         }
     }
 

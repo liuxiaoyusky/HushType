@@ -1,9 +1,21 @@
+import AVFAudio
 import CryptoKit
 import XCTest
 @testable import HushPhone
 
 final class BridgeTests: XCTestCase {
     #if targetEnvironment(simulator)
+    @MainActor func testStandbyRequiresConfirmedSystemMute() throws {
+        let app = AVAudioApplication.shared
+        guard !app.isInputMuted else { throw XCTSkip("Another test is muting the application") }
+        let accepted = PhoneDictation.requestSystemMute()
+        defer { if accepted { try? app.setInputMuted(false) } }
+        // Simulators can return unimpErr (-4). Never advertise a warm session
+        // on a platform that cannot enforce mute.
+        XCTAssertEqual(accepted, app.isInputMuted)
+        if accepted { XCTAssertFalse(PhoneDictation.requestSystemMute()) }
+    }
+
     @MainActor func testOpeningTheAppWithoutAKeyboardRequestDoesNotRecord() throws {
         let bridge = try PhoneBridge()
         guard try bridge.current() == nil else { throw XCTSkip("An exchange is already active") }
@@ -52,6 +64,81 @@ final class BridgeTests: XCTestCase {
         for n in 1...11 { noisy.changed(at: 10 + Double(n) * 0.05) }
         XCTAssertFalse(noisy.isPending(at: 10.61))
     }
+
+    func testPausedKeyboardOnlyAcceptsItsOwnFreshTap() throws {
+        let bridge = try PhoneBridge()
+        let mode = PhoneBridge.Standby(seconds: 60)
+        let id = UUID(), recipient = Curve25519.KeyAgreement.PrivateKey()
+        try bridge.publish(mode)
+        defer { try? bridge.dismiss(mode.id); try? bridge.discard(id) }
+        XCTAssertEqual(try bridge.standby(), mode)
+        try bridge.request(id: id, recipientKey: recipient.publicKey, standbyID: mode.id)
+        let tap = try XCTUnwrap(bridge.current())
+        XCTAssertLessThanOrEqual(tap.expires.timeIntervalSinceNow, PhoneBridge.inPlaceWindow)
+        XCTAssertTrue(mode.accepts(tap))
+        XCTAssertFalse(mode.accepts(tap, now: Date().addingTimeInterval(2)))
+        XCTAssertFalse(PhoneBridge.Standby(seconds: 60).accepts(tap))
+        XCTAssertFalse(mode.accepts(tap, now: mode.expires))
+        XCTAssertTrue(try bridge.transition(id, from: .requested, to: .starting, lifetime: 10))
+        XCTAssertFalse(mode.accepts(try XCTUnwrap(bridge.current())))
+        try bridge.dismiss(UUID())
+        XCTAssertEqual(try bridge.standby(), mode)
+        try bridge.dismiss(mode.id)
+        XCTAssertNil(try bridge.standby())
+        XCTAssertEqual(try bridge.current()?.id, id)
+    }
+
+    func testExpiredStandbyDoesNotAuthorizeAnOrdinaryRequest() throws {
+        let bridge = try PhoneBridge()
+        let mode = PhoneBridge.Standby(seconds: -1)
+        let id = UUID(), recipient = Curve25519.KeyAgreement.PrivateKey()
+        try bridge.publish(mode)
+        defer { try? bridge.dismiss(mode.id); try? bridge.discard(id) }
+        XCTAssertNil(try bridge.standby())
+        try bridge.request(id: id, recipientKey: recipient.publicKey)
+        XCTAssertFalse(PhoneBridge.Standby(seconds: 60).accepts(try XCTUnwrap(bridge.current())))
+    }
+
+    func testWarmTapCannotUnexpectedlySwitchAppsIfHostWasKilled() {
+        var tap = KeyboardHandoff(now: 0, inPlace: true)
+        XCTAssertEqual(tap.next(at: 0.3, returned: false), .waiting)
+        XCTAssertEqual(tap.next(at: 1.3, returned: false), .manual)
+        XCTAssertEqual(tap.next(at: 4, returned: false), .manual)
+        XCTAssertEqual(tap.next(at: 5, returned: false, retry: true), .open)
+    }
+
+    #if targetEnvironment(simulator)
+    @MainActor func testWarmTapNeverStartsAReplacementHost() throws {
+        let bridge = try PhoneBridge()
+        guard try bridge.current() == nil else { throw XCTSkip("An exchange is already active") }
+        let mode = PhoneBridge.Standby(seconds: 60)
+        let id = UUID()
+        try bridge.publish(mode)
+        defer { try? bridge.discard(id); try? bridge.dismiss(mode.id) }
+        try bridge.request(id: id, recipientKey: Curve25519.KeyAgreement.PrivateKey().publicKey, standbyID: mode.id)
+        let host = PhoneDictation()
+        host.sceneChanged(.active)
+        defer { host.sceneChanged(.background) }
+        XCTAssertNil(try bridge.standby())
+        XCTAssertNil(try bridge.current())
+        XCTAssertEqual(host.stage, .idle)
+        XCTAssertFalse(host.keyboardJob)
+    }
+
+    @MainActor func testRelaunchForgetsStandbyWithoutAnAudioEngine() throws {
+        let bridge = try PhoneBridge()
+        guard try bridge.current() == nil else { throw XCTSkip("An exchange is already active") }
+        let mode = PhoneBridge.Standby(seconds: 60)
+        try bridge.publish(mode)
+        defer { try? bridge.dismiss(mode.id) }
+        let host = PhoneDictation()
+        host.sceneChanged(.active)
+        defer { host.sceneChanged(.background) }
+        XCTAssertEqual(host.stage, .idle)
+        XCTAssertNil(try bridge.standby())
+        XCTAssertNil(host.standby)
+    }
+    #endif
 
     private func advanceToProcessing(_ id: UUID, on bridge: PhoneBridge) throws {
         XCTAssertTrue(try bridge.transition(id, from: .requested, to: .starting, lifetime: 10))
@@ -135,7 +222,9 @@ final class BridgeTests: XCTestCase {
         XCTAssertTrue(try bridge.transition(id, from: .starting, to: .awaitingReturn, lifetime: 10))
         XCTAssertFalse(try bridge.transition(id, from: .recording, to: .stopRequested, lifetime: 10))
         XCTAssertFalse(try bridge.transition(UUID(), from: .awaitingReturn, to: .recording, lifetime: 10))
-        XCTAssertTrue(try bridge.transition(id, from: .awaitingReturn, to: .recording, lifetime: 10))
+        XCTAssertTrue(try bridge.transition(id, from: .awaitingReturn, to: .returned, lifetime: 10))
+        XCTAssertFalse(try bridge.transition(id, from: .recording, to: .stopRequested, lifetime: 10))
+        XCTAssertTrue(try bridge.transition(id, from: .returned, to: .recording, lifetime: 10))
         XCTAssertTrue(try bridge.transition(id, from: .recording, to: .stopRequested, lifetime: 10))
     }
 
