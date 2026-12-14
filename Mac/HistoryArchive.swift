@@ -11,11 +11,13 @@ actor HistoryArchive {
 
     private let folder: URL
     private let key: () throws -> SymmetricKey
+    private let dictionaryContext: Data
 
     init(scope: String? = nil,
          folder: URL = URL.applicationSupportDirectory.appendingPathComponent((Bundle.main.bundleIdentifier ?? "org.example.hushtype.mac") + "/History"),
          key: (() throws -> SymmetricKey)? = nil) {
         self.folder = scope.map { folder.appendingPathComponent("Members").appendingPathComponent($0) } ?? folder
+        self.dictionaryContext = Data(("dictionary-v1/" + (scope ?? "local-v1")).utf8)
         self.key = key ?? { try HistoryArchive.localKey(account:scope ?? "local-v1") }
     }
 
@@ -67,8 +69,24 @@ actor HistoryArchive {
     @discardableResult
     func add(_ text: String, at date: Date = Date()) throws -> Entry {
         let entry = Entry(id: UUID(), date: date, text: text)
-        let box = try AES.GCM.seal(JSONEncoder().encode(entry), using: key(),
-                                   authenticating: Data(entry.id.uuidString.utf8))
+        try write(JSONEncoder().encode(entry), to: file(entry.id), context: Data(entry.id.uuidString.utf8))
+        return entry
+    }
+
+    private var dictionaryFile: URL { folder.appendingPathComponent("dictionary.enc") }
+
+    func dictionaryData() throws -> Data? {
+        guard FileManager.default.fileExists(atPath: dictionaryFile.path) else { return nil }
+        let box = try AES.GCM.SealedBox(combined: Data(contentsOf: dictionaryFile))
+        return try AES.GCM.open(box, using: key(), authenticating: dictionaryContext)
+    }
+
+    func writeDictionaryData(_ data: Data) throws {
+        try write(data, to: dictionaryFile, context: dictionaryContext)
+    }
+
+    private func write(_ data: Data, to url: URL, context: Data) throws {
+        let box = try AES.GCM.seal(data, using: key(), authenticating: context)
         guard let bytes = box.combined else { throw CocoaError(.fileWriteUnknown) }
         var directory = folder
         try FileManager.default.createDirectory(at: directory, withIntermediateDirectories: true,
@@ -76,10 +94,8 @@ actor HistoryArchive {
         var flags = URLResourceValues()
         flags.isExcludedFromBackup = true
         try directory.setResourceValues(flags)
-        let url = file(entry.id)
         try bytes.write(to: url, options: .atomic)
         try FileManager.default.setAttributes([.posixPermissions: 0o600], ofItemAtPath: url.path)
-        return entry
     }
 
     func read() throws -> (entries: [Entry], unreadable: Int) {

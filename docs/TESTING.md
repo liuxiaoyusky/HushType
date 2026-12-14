@@ -48,12 +48,15 @@ sh tests/check_mac.sh shortcuts
 sh tests/check_mac.sh access
 sh tests/check_mac.sh stream
 sh tests/check_mac.sh history
+sh tests/check_mac.sh dictionary
 sh tests/check_mac.sh paste
 sh tests/check_mac.sh hud --snapshots
 sh tests/check_mac.sh input
 ```
 
 回填测试需要测试宿主已经有辅助功能权限，且运行时处于解锁的桌面会话。测试会短暂聚焦一个独立窗口，请勿在测试过程中切换到其他应用。失去焦点时报错退出是预期行为。它会核对原生单行和多行框、深层 WebKit 编辑框、密码框、选区变化、无效写入、取消和只接受粘贴的控件。粘贴探针使用单独命名的测试剪贴板，不使用日常剪贴板。悬浮卡片快照只在 `.build/` 中生成。
+
+词典测试使用临时文件夹和随机密钥。检查最长词优先、只匹配一次、大小写、简繁体、网址和邮箱、账号切换、密文损坏和删除。手工检查时，先在「个人词典」试一句，再依次添加、重开、编辑和删除。核对同一条合成转写在本机备用和连接服务后使用相同的本机写法，过去的历史不被改写。
 
 手工做兼容性检查时，用专用测试账号和无真实内容的草稿，关闭自动发送。每项都核对目标输入框中的实际结果，不用「已填入」提示代替验证。
 

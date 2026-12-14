@@ -27,6 +27,7 @@ final class SetupModel: ObservableObject {
     @Published var busy = false
     @Published var historyRevision = 0
     var showHistory: () -> Void = {}
+    var showDictionary: () -> Void = {}
     var tryVoice: () -> Void = {}
 
     func refresh() {
@@ -114,6 +115,12 @@ struct SetupView: View {
                     icon: "clock.arrow.circlepath", title: "听写历史",
                     detail: "仅本机加密保留 · 可搜索、复制和删除",
                     button: "查看", action: model.showHistory
+                )
+                Divider().padding(.leading, 36)
+                setupRow(
+                    icon: "character.book.closed", title: "个人词典",
+                    detail: "统一专名和英文大小写 · 在线和离线都生效",
+                    button: "编辑", action: model.showDictionary
                 )
             }
 
