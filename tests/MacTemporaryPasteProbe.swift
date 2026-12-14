@@ -27,6 +27,23 @@ struct MacTemporaryPasteProbe {
         precondition(original[0].data(forType: .rtf) == Data([1,2,3,4]))
         precondition(original[1].data(forType: custom) == Data([5,6,7]))
         print("Passed: preserved multiple clipboard items and formats")
+        let bitmap = NSBitmapImageRep(bitmapDataPlanes: nil, pixelsWide: 1, pixelsHigh: 1,
+                                      bitsPerSample: 8, samplesPerPixel: 4, hasAlpha: true, isPlanar: false,
+                                      colorSpaceName: .deviceRGB, bytesPerRow: 4, bitsPerPixel: 32)!
+        bitmap.bitmapData!.initialize(repeating: 255, count: 4)
+        let png = bitmap.representation(using: .png, properties: [:])!
+        let filename = FileManager.default.temporaryDirectory.appendingPathComponent("synthetic sample.txt").absoluteString
+        let image = NSPasteboardItem(), file = NSPasteboardItem()
+        precondition(image.setData(png, forType: .png) && file.setString(filename, forType: .fileURL))
+        board.clearContents()
+        precondition(board.writeObjects([image, file]))
+        let media = TemporaryPaste("临时文字", board: board)!
+        precondition(board.string(forType: .string) == "临时文字")
+        media.restore()
+        let restored = board.pasteboardItems!
+        precondition(restored.count == 2 && restored[0].data(forType: .png) == png)
+        precondition(restored[1].string(forType: .fileURL) == filename)
+        print("Passed: restored the original PNG bytes and file URL in order")
         let stale = TemporaryPaste("first paste", board: board)!
         board.clearContents()
         board.setString("new copy", forType: .string)
