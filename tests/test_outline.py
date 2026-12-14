@@ -9,6 +9,9 @@ from server import engine
 class OutlineTests(unittest.IsolatedAsyncioTestCase):
     async def check_both(self, raw, expected, lang="zh"):
         parts = [(p,lang) for p in ([raw] if isinstance(raw,str) else raw)]
+        await self.check_parts(parts,expected)
+
+    async def check_parts(self, parts, expected):
         with patch.object(engine,"chat",AsyncMock(side_effect=TimeoutError())), \
              patch.object(offline,"_chat",return_value=""):
             server = await engine.assemble(None,[AsyncMock(return_value=p)() for p in parts])
@@ -87,6 +90,20 @@ class OutlineTests(unittest.IsolatedAsyncioTestCase):
                               "I have two things:\n1. Call Alice.\n2. Confirm the budget.","en")
         await self.check_both("Call Alice, book a flight, and send the report.",
                               "1. Call Alice.\n2. Book a flight.\n3. Send the report.","en")
+
+    async def test_mixed_list_preserves_script_per_item(self):
+        for parts,expected in [
+            ([("第一，明天联系客户。","zh"),("第二，记得交报告。","yue"),("第三，call Alex.","en")],
+             "1. 明天联系客户。\n2. 記得交報告。\n3. Call Alex."),
+            ([("第一，記得交報告。","yue"),("第二，記得交報告。","zh")],
+             "1. 記得交報告。\n2. 记得交报告。"),
+            ([("First, call Alex.","en"),("第二，聯絡客戶。","yue")],
+             "1. Call Alex.\n2. 聯絡客戶。"),
+            ([("第一，聽日幫忙訂位。第二，記得交報告。","auto")],
+             "1. 聽日幫忙訂位。\n2. 記得交報告。"),
+        ]:
+            with self.subTest(parts=parts):
+                await self.check_parts(parts,expected)
 
     async def test_keep_related_information_and_protected_numbers_together(self):
         for raw in [

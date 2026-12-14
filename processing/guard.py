@@ -92,6 +92,17 @@ def _convert_script(text: str, lang: str) -> str:
     return "".join(parts)
 
 
+def item_language(text: str, hint: str) -> str:
+    # text_blocks already normalized each ASR span. After splitting a list, a
+    # short item can lose its Cantonese cue or inherit another span's language.
+    plain = _LINK.sub("", text)
+    lang = _language(plain, hint)
+    if _convert_script(plain, lang) == plain:
+        return lang
+    other = "zh" if lang == "yue" else "yue"
+    return other if _convert_script(plain, other) == plain else lang
+
+
 def _cleanup(text: str) -> str:
     text = re.sub(r"(而且|然后|然後|就是|但是|所以|跟住|不過|不过|但係)(?:[，, ]*\1)+", r"\1", text)
     text = re.sub(r"([而但所])\1(?=且|是|以)", r"\1", text)

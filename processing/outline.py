@@ -1,7 +1,7 @@
 """Group a single dictation before editing. Only the renderer adds list numbers."""
 import re
 
-from .guard import text_blocks
+from .guard import item_language, text_blocks
 from .repairs import QUOTED, has_revision
 
 
@@ -9,7 +9,7 @@ _ZH = "零一二三四五六七八九十"
 _EN = "first second third fourth fifth sixth seventh eighth ninth tenth".split()
 _NUM = r"[一二三四五六七八九十]|10|[1-9]"
 _LABEL = re.compile(
-    r"(?:^|(?<=[，,。！？；;：:、\n])|(?<=\.)\s+)\s*(?:(?:然[后後]呢?|[还還]有|跟住)[，, ]*)?"
+    r"(?:^|(?<=[，,。！？；;：:、\n])|(?<=\.)(?=\s|第))\s*(?:(?:然[后後]呢?|[还還]有|跟住)[，, ]*)?"
     r"(?:"
     rf"第(?P<ordinal>{_NUM})(?![0-9一二三四五六七八九十百千年季度期版章次名天步轮輪星期周页頁排段行场場笔筆阶階位])"
     r"(?![个個](?:客[户戶]|版本|人|[项項]目|月|星期|[产產]品|孩子|文件)|[点點][\d零一二三四五六七八九])"
@@ -139,7 +139,7 @@ def plan(parts):
     count = _COUNT.search(heading)
     if count and count["n"] not in "几幾" and _number(count["n"]) != len(items):
         return plain
-    return heading,[(item,blocks[0][1]) for item in items]
+    return heading,[(item,item_language(item,blocks[0][1])) for item in items]
 
 
 def render(heading, parts):
