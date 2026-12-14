@@ -28,20 +28,26 @@ final class GlobalShortcuts {
     private static let signature: OSType = 0x48555348
     private var handler: EventHandlerRef?
     private var toggleKey: EventHotKeyRef?
+    private var reinsertKey: EventHotKeyRef?
+    var canReinsert: Bool { reinsertKey != nil }
     private var escapeKey: EventHotKeyRef?
     private var functionTap: CFMachPort?
     private var functionSource: CFRunLoopSource?
     private var functionPress = FunctionKeyPress.idle
     private let toggle: () -> Void
     private let cancel: () -> Void
+    private let reinsert: () -> Void
 
-    init(toggle: @escaping () -> Void, cancel: @escaping () -> Void) {
+    init(toggle: @escaping () -> Void, cancel: @escaping () -> Void, reinsert: @escaping () -> Void) {
         self.toggle = toggle
         self.cancel = cancel
+        self.reinsert = reinsert
     }
 
     func install() -> Bool {
-        var event = EventTypeSpec(eventClass: OSType(kEventClassKeyboard), eventKind: UInt32(kEventHotKeyPressed))
+        var events = [kEventHotKeyPressed, kEventHotKeyReleased].map {
+            EventTypeSpec(eventClass: OSType(kEventClassKeyboard), eventKind: UInt32($0))
+        }
         let status = InstallEventHandler(GetApplicationEventTarget(), { _, event, context in
             guard let event, let context else { return OSStatus(eventNotHandledErr) }
             var key = EventHotKeyID()
@@ -52,13 +58,16 @@ final class GlobalShortcuts {
             guard status == noErr, key.signature == 0x48555348 else { return OSStatus(eventNotHandledErr) }
             let shortcuts = Unmanaged<GlobalShortcuts>.fromOpaque(context).takeUnretainedValue()
             let id = key.id
+            let released = GetEventKind(event) == kEventHotKeyReleased
             Task { @MainActor in
-                if id == 1 { shortcuts.toggle() }
-                if id == 2 { shortcuts.cancel() }
+                if id == 1 && !released { shortcuts.toggle() }
+                if id == 2 && !released { shortcuts.cancel() }
+                if id == 3 && released { shortcuts.reinsert() }
             }
             return noErr
-        }, 1, &event, Unmanaged.passUnretained(self).toOpaque(), &handler)
+        }, events.count, &events, Unmanaged.passUnretained(self).toOpaque(), &handler)
         guard status == noErr else { return false }
+        _ = register(UInt32(kVK_ANSI_V), modifiers: UInt32(controlKey | optionKey), id: 3, key: &reinsertKey)
         return register(UInt32(kVK_Space), modifiers: UInt32(controlKey | optionKey), id: 1, key: &toggleKey)
     }
 
@@ -113,6 +122,8 @@ final class GlobalShortcuts {
         functionTap = nil
         functionPress = .idle
         if let toggleKey { UnregisterEventHotKey(toggleKey) }
+        if let reinsertKey { UnregisterEventHotKey(reinsertKey) }
+        reinsertKey = nil
         if let handler { RemoveEventHandler(handler) }
         toggleKey = nil
         handler = nil

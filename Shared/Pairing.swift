@@ -95,7 +95,22 @@ enum Pairing {
         return value
     }
 
-    static var isConfigured: Bool { token != nil }
+    static var isConfigured: Bool { MemberAccount.selected ? MemberAccount.current != nil : token != nil }
+
+    static func connection() -> (URLSession, URLRequest)? {
+        if MemberAccount.selected {
+            guard let member = MemberAccount.current else { return nil }
+            return (MemberTransport(member.origin).session(), member.voiceRequest)
+        }
+        guard let token else { return nil }
+        return (PinnedTransport.shared.makeSession(), PinnedTransport.request("dictate", token:token))
+    }
+
+    static func rejected(_ request: URLRequest) {
+        guard let profile = MemberAccount.current, request.url == profile.voiceRequest.url,
+              request.value(forHTTPHeaderField:"Authorization") == "Bearer "+profile.token else { return }
+        try? MemberAccount.clear()
+    }
 
     private static func save(_ value: String) throws {
         var item = query
@@ -110,6 +125,16 @@ enum Pairing {
     }
 
     static func action(_ route: String, code: String = "") async throws -> String {
+        if MemberAccount.selected {
+            guard route == "status", let profile = MemberAccount.current else { throw MemberError.expired }
+            do {
+                let ready = try await MemberTransport(profile.origin).status(token:profile.token)
+                return ready ? "服务已就绪" : "已连接，模型正在准备"
+            } catch MemberError.expired {
+                rejected(profile.voiceRequest)
+                throw MemberError.expired
+            }
+        }
         let bearer = route == "pair" ? nil : token
         if route != "pair" && bearer == nil { throw HushError.unpaired }
         var req = PinnedTransport.request(route, token: bearer)
@@ -136,21 +161,14 @@ enum Pairing {
 }
 
 @MainActor
-struct PairingView: View {
-    @Environment(\.dismiss) private var dismiss
+struct PersonalPairing: View {
+    @Binding var busy: Bool
     @State private var code = ""
     @State private var message = ""
-    @State private var busy = false
     @State private var paired = Pairing.isConfigured
     @State private var expires = Date.distantPast
     var body: some View {
         VStack(alignment: .leading, spacing: 18) {
-            HStack {
-                Image(systemName:"lock.shield.fill").foregroundStyle(.teal).font(.title2)
-                Text("私人连接").font(.title2.bold())
-                Spacer()
-                Button("完成") { dismiss() }
-            }
             Text(paired ? "此设备已配对 · 私有服务" : "与私有服务配对").font(.headline)
             #if os(macOS)
             Text("在 iPhone 上打开轻声，选择配对并输入下方的限时码。两台设备都需要连接 Tailscale。")
@@ -164,7 +182,7 @@ struct PairingView: View {
             }
             Button("生成 iPhone 配对码") { run("invite") }.disabled(busy || !paired).buttonStyle(.borderedProminent)
             #else
-            Text("连接 Tailscale，再输入 Mac 上「轻声 → 管理配对」生成的 8 位配对码。")
+            Text("连接 Tailscale，再输入 Mac 上「轻声 → 账号与连接 → 个人配对」生成的 8 位配对码。")
             SecureField("8 位配对码", text:$code).keyboardType(.numberPad).textFieldStyle(.roundedBorder)
                 .onChange(of: code) { _, text in code = String(text.filter(\.isNumber).prefix(8)) }
             Button("配对这台 iPhone") { run("pair") }.disabled(busy || code.count != 8).buttonStyle(.borderedProminent)
@@ -174,10 +192,7 @@ struct PairingView: View {
                 if busy { ProgressView().controlSize(.small) }
             }
             Text(message).foregroundStyle(.secondary).fixedSize(horizontal: false, vertical: true)
-        }.padding(26).tint(.teal)
-        #if os(macOS)
-        .frame(width: 400)
-        #endif
+        }
     }
 
     private func run(_ route: String) {

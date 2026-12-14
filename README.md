@@ -2,7 +2,7 @@
 <h1 align="center">轻声 · HushType</h1>
 <p align="center">说普通话、粤语或英语，在光标处得到一份可以检查的草稿。</p>
 <p align="center">Private dictation for macOS and iPhone. Run on a Mac or connect to your own GPU server.</p>
-<p align="center"><a href="#先在-mac-上用">Mac 入门</a> · <a href="docs/SELF_HOSTING.md">自建服务与 iPhone</a> · <a href="docs/TESTING.md">测试</a> · <a href="ROADMAP.md">路线图</a> · <a href="LICENSE">Apache 2.0</a></p>
+<p align="center"><a href="#先在-mac-上用">Mac 入门</a> · <a href="docs/SELF_HOSTING.md">自建服务与 iPhone</a> · <a href="docs/ACCESS.md">飞书登录与家庭分享</a> · <a href="docs/TESTING.md">测试</a> · <a href="ROADMAP.md">路线图</a> · <a href="LICENSE">Apache 2.0</a></p>
 
 | Mac 录音与回填 | iPhone 键盘 |
 | :---: | :---: |
@@ -21,9 +21,18 @@
 
 整理后会再检查时间、数字、否定词、专名和语气。校验未通过时退回基础整理结果。原始识别仍可能听错，发送前请检查。**轻声不会按下发送键。**
 
+## 选择连接方式
+
+- **Mac 单机** · 不用账号，拔掉网线也可以听写。
+- **个人私网** · Mac 为 iPhone 生成 8 位临时配对码，沿用固定证书的私人连接。
+- **家庭分享** · 家中常开的 Mac 或 GPU 主机可以邀请自己其他设备和好友，每人单独授权和撤销。
+- **企业使用** · 登录专用飞书应用，只允许设定的企业。通过自己控制的 HTTPS 网关访问内网模型，同事无需安装 Tailscale。
+
+成员在 Mac 菜单栏或 iPhone 主 App 打开「账号与连接」，选择「飞书登录」或「好友邀请」。管理员先按[部署说明](docs/ACCESS.md)配置域名、授权和转发。两种模式相互独立，代码仓库不提供公共听写服务。
+
 ## 先在 Mac 上用
 
-这是源码版，需要自行构建。只用 Mac 可完全在本机识别，不需要账号、远程 GPU 或配对。iPhone 版需要[自建服务](docs/SELF_HOSTING.md)。
+这是源码版，需要自行构建。只用 Mac 可完全在本机识别，不需要账号、远程 GPU 或配对。iPhone 版需要已配置的个人或成员服务。
 
 准备 Apple 芯片 Mac、macOS 14 或更新系统、完整 Xcode、XcodeGen、uv 和 Python 3.11+。首次安装需要联网下载依赖及模型。以下命令从项目根目录执行。
 
@@ -51,25 +60,28 @@ open HushType.xcodeproj
 
 Mac 一次最多 5 分钟。录音中弹窗出现时可以继续说，结束前回到原位置。若开始时没有输入框，结束前可以在原窗口点选一个。无法确认写入时，浮窗保留全文和复制按钮。先看一眼光标处，避免重复粘贴。
 
+- **补填上一句** · 先检查原位置是否已有文字，点选想填入的输入框，再按 **Control + Option + V**。也可点菜单栏「补填上一句」。只能取本次运行中最近一条完成并成功保存的听写。开始新录音、取消、删除、切账号或休眠后不能补填旧句。
+- **预览和粘贴** · 在设置里分别开关。GPU 服务约每 3 秒返回一段可修正的草稿，仅显示在浮窗。剩余 30 秒会有提示。本机或家用 CPU 只提供最终稿。关闭临时粘贴后，只支持粘贴的应用需使用结果卡复制。
+
 ## iPhone 如何使用
 
-支持 iOS 18 及以上。先构建主程序和键盘，配对自己的服务，添加「轻声」键盘并开启「允许完全访问」。键盘负责发起与回填，主 App 负责录音和连接服务。跨 App 使用时需要打开主 App 再返回，系统重建输入框时可能需要点「填入这里」。单次上限 90 秒，断线后不会保存录音等待重传。详见[安装与配对](docs/SELF_HOSTING.md)。
+支持 iOS 18 及以上。先构建主程序和键盘，在「账号与连接」登录或配对，添加「轻声」键盘并开启「允许完全访问」。键盘负责发起与回填，主 App 负责录音和连接服务。跨 App 使用时需要打开主 App 再返回，系统重建输入框时可能需要点「填入这里」。单次上限 90 秒，断线后不会保存录音等待重传。详见[安装与配对](docs/SELF_HOSTING.md)。
 
 ## 音频和文字去了哪里
 
 | 所在位置 | 处理方式 |
 | --- | --- |
 | Mac | 没配对或连接失败时在本机识别。完成的听写文字在本机用 AES-GCM 加密保留，密钥在钥匙串中。菜单栏「听写历史」可搜索、复制、删除。试音和取消不入库 |
-| 自建服务 | 可选的 Qwen3-ASR 和 Qwen3 文本整理。客户端使用固定证书的 HTTPS / WSS，模型在内网运行。服务不建录音库或听写历史 |
+| 自建服务 | 可选的 Qwen3-ASR 和 Qwen3 文本整理。个人配对固定证书，成员入口使用系统信任的 HTTPS / WSS 和自管网关。服务不建录音库或听写历史 |
 | iPhone | 仅将当前任务通过共享钥匙串短时交接，返回文字加密，原键盘取走一次后移除。键盘扩展自身不录音、不联网 |
 | 目标应用 | 只检查输入控件属性和光标位置，不读取聊天正文。原生输入优先直接写入。部分聊天软件会使用临时粘贴并尝试恢复原剪贴板，期间新复制的内容优先。第三方剪贴板工具仍可能保留副本，聊天软件也可能同步草稿 |
 
-此版本适合个人部署。不要让多人共用管理员凭据。服务端还没有团队历史、用户级授权或跨租户隔离功能。
+不要让多人共用管理员凭据。Mac 为每个服务和账号分开加密历史。服务端只保留必要的授权状态，不集中保存听写内容。飞书仅参与企业登录。成员入口的 HTTPS 网关可以看到解密后的流量，应由自己控制并禁用内容日志。
 
 ## 开发与贡献
 
 - [验证改动](docs/TESTING.md) · 单元测试、独立输入框和合成语音。
-- [下一步](ROADMAP.md) · 输入兼容性、上一句补填、实时预览和本机词典。
+- [下一步](ROADMAP.md) · 输入兼容性、长句处理、键盘交接和本机词典。
 - [报告问题](https://github.com/liuxiaoyusky/HushType/issues) · 请用虚构例句复现，附上系统与应用版本。不要公开令牌、内部地址、真实聊天或录音。
 
 相关的开源实现有 [Handy](https://github.com/cjpais/Handy)、[swift-system-input](https://github.com/arraypress/swift-system-input) 和 [VoiceInk](https://github.com/Beingpax/VoiceInk)。轻声的回填实现在 [InputTarget.swift](Mac/InputTarget.swift) 与 [TemporaryPaste.swift](Mac/TemporaryPaste.swift)，不依赖上述项目的代码。

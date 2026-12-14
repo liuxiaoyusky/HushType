@@ -61,7 +61,7 @@ struct MacInputProbe {
             }
             try await step(0)
             let first = try await capture()
-            guard await first.insert(sample, pasteboard: board) else { throw Failure.write }
+            guard await first.insert(sample, pasteboard: board, allowTemporaryPaste:false) else { throw Failure.write }
             try await step(1)
             print("Passed: inserted into the selected range in a native text view")
             let stale = try await capture()
@@ -86,7 +86,7 @@ struct MacInputProbe {
             try await Task.sleep(for: .milliseconds(400))
             let web = try await capture()
             guard await !web.insert("test\n", pasteboard: board) else { throw Failure.unexpectedWrite }
-            guard await web.insert(sample, pasteboard: board) else { throw Failure.write }
+            guard await web.insert(sample, pasteboard: board, allowTemporaryPaste:false) else { throw Failure.write }
             try await step(9)
             print("Passed: inserted once in a deeply nested WebKit contenteditable field")
             try await step(10)
@@ -97,6 +97,9 @@ struct MacInputProbe {
             try await step(12)
             let custom = try await capture()
             let revision = board.changeCount
+            guard await !custom.insert("disabled", pasteboard: board, allowTemporaryPaste:false),
+                  board.changeCount == revision else { throw Failure.unexpectedWrite }
+            print("Passed: disabling temporary paste leaves the clipboard untouched")
             let cancelled = Task { @MainActor in await custom.insert("cancelled", pasteboard: board) }
             cancelled.cancel()
             guard await !cancelled.value, board.changeCount == revision else { throw Failure.unexpectedWrite }

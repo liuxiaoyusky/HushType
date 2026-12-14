@@ -10,6 +10,14 @@ final class SetupModel: ObservableObject {
     @Published private(set) var paired = Pairing.isConfigured
     @Published var showingPairing = false
     @Published var shortcutAvailable = true
+    @Published var reinsertAvailable = false
+    @Published var livePreview = UserDefaults.standard.object(forKey:"livePreview") as? Bool ?? true {
+        didSet { UserDefaults.standard.set(livePreview, forKey:"livePreview") }
+    }
+    @Published var connectionLabel = ""
+    @Published var allowTemporaryPaste = UserDefaults.standard.object(forKey:"allowTemporaryPaste") as? Bool ?? true {
+        didSet { UserDefaults.standard.set(allowTemporaryPaste, forKey:"allowTemporaryPaste") }
+    }
     @Published var functionKeyAvailable = false
     var shortcutLabel: String {
         if functionKeyAvailable { return shortcutAvailable ? "Fn 或 ⌃⌥空格" : "Fn" }
@@ -25,6 +33,9 @@ final class SetupModel: ObservableObject {
         microphone = AVCaptureDevice.authorizationStatus(for: .audio)
         accessibility = AXIsProcessTrusted()
         paired = Pairing.isConfigured
+        if let member = MemberAccount.current { connectionLabel = member.method.rawValue + " · " + member.origin.host }
+        else if MemberAccount.selected { connectionLabel = "已退出或登录过期，请重新连接" }
+        else { connectionLabel = paired ? "个人配对 · 支持本机备用" : "本机识别 · 可登录飞书或接受好友邀请" }
     }
 
     func grantMicrophone() {
@@ -92,9 +103,9 @@ struct SetupView: View {
                 )
                 Divider().padding(.leading, 36)
                 setupRow(
-                    icon: "link", title: "配对",
-                    detail: model.paired ? "已配置 · 有需要时可在 Mac 本机识别" : "还未配对 · 可尝试 Mac 本机识别",
-                    button: model.paired ? "管理" : "配对"
+                    icon: "link", title: "账号与连接",
+                    detail: model.connectionLabel,
+                    button: model.paired ? "管理" : "登录或配对"
                 ) {
                     model.showingPairing = true
                 }
@@ -118,10 +129,13 @@ struct SetupView: View {
                 Text("录音时按 Esc 或点「取消」可丢弃。填入后由你确认并发送。")
                     .font(.callout)
                     .foregroundStyle(.secondary)
-                Text("部分应用会临时粘贴并恢复剪贴板。未能填入时可一键复制。")
+                Text(model.reinsertAvailable ? "换好输入框后，按 ⌃⌥V 补填上一句。" : "可从菜单栏选择「补填上一句」。")
                     .font(.callout)
                     .foregroundStyle(.secondary)
-                Text("试音不计入历史。")
+                Toggle("录音时在浮窗预览草稿（需服务端支持）", isOn:$model.livePreview)
+                    .padding(.top, 7)
+                Toggle("在微信、飞书等应用允许临时粘贴", isOn:$model.allowTemporaryPaste)
+                Text(model.allowTemporaryPaste ? "粘贴后尝试恢复剪贴板。剪贴板工具仍可能留存副本。" : "只尝试直接填入。无法写入时，可在结果卡上点复制。")
                     .font(.callout)
                     .foregroundStyle(.secondary)
             }

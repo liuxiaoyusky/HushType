@@ -1,0 +1,53 @@
+# Optional override. Both HTTP listeners are on a Linux host-only Docker bridge.
+# Connect the two loopback upstreams on your HTTPS edge through SSH, see docs/ACCESS.md.
+x-worker: &worker
+  image: vllm/vllm-openai:v0.23.0
+  restart: unless-stopped
+  user: "1000:1000"
+  working_dir: /app
+  read_only: true
+  cap_drop: [ALL]
+  security_opt: [no-new-privileges:true]
+  ulimits:
+    core: 0
+  logging:
+    driver: none
+services:
+  member:
+    <<: *worker
+    entrypoint: [python3, -B, -m, server.member]
+    environment:
+      PYTHONPATH: /app/vendor
+    volumes:
+      - .:/app/server:ro
+      - ../processing:/app/processing:ro
+      - ../vendor:/app/vendor:ro
+      - ../access-data/state:/state:ro
+    networks:
+      private: {}
+      member_link:
+        ipv4_address: 172.29.245.10
+  identity:
+    <<: *worker
+    entrypoint: [python3, -B, -m, server.identity]
+    volumes:
+      - ./access.py:/app/server/access.py:ro
+      - ./identity.py:/app/server/identity.py:ro
+      - ../access-data/identity.json:/identity.json:ro
+      - ../access-data/state:/state
+    networks:
+      login_link:
+        ipv4_address: 172.29.246.10
+      login_outbound: {}
+networks:
+  member_link:
+    internal: true
+    ipam:
+      config:
+        - subnet: 172.29.245.0/24
+  login_link:
+    internal: true
+    ipam:
+      config:
+        - subnet: 172.29.246.0/24
+  login_outbound: {}

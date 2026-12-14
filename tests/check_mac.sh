@@ -3,6 +3,12 @@ set -eu
 cd "$(dirname "$0")/.."
 mkdir -p .build
 case "${1-}" in
+  stream)
+    xcrun swiftc -swift-version 5 -parse-as-library Shared/DictationSession.swift tests/MacStreamProbe.swift -o .build/StreamProbe
+    exec "${HUSH_TEST_PYTHON:-.build/test/bin/python}" -B tests/check_stream.py ;;
+  access)
+    xcrun swiftc -swift-version 5 -parse-as-library Shared/MemberAccess.swift tests/MacAccessProbe.swift -o .build/AccessProbe
+    exec .build/AccessProbe ;;
   history)
     xcrun swiftc -swift-version 5 -parse-as-library Mac/HistoryArchive.swift tests/MacHistoryProbe.swift -o .build/HistoryProbe
     exec .build/HistoryProbe ;;
@@ -45,5 +51,5 @@ with socket.socket() as stalled:
     sys.exit(subprocess.run([sys.argv[1]], env=env, timeout=180).returncode)
 PY
     ;;
-  *) echo 'usage: sh tests/check_mac.sh input|offline|hud|shortcuts|history|paste' >&2; exit 2 ;;
+  *) echo 'usage: sh tests/check_mac.sh input|offline|hud|shortcuts|history|paste|access|stream' >&2; exit 2 ;;
 esac

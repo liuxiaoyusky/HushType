@@ -4,6 +4,7 @@ import Foundation
 final class DictationSession {
     private let allowLocal: Bool
     private let onStatus: (String) -> Void
+    private let onPreview: ((String) -> Void)?
     private var frames: AsyncStream<Data>.Continuation?
     private var remote: Task<String, Error>?
     private var socket: URLSessionWebSocketTask?
@@ -15,22 +16,22 @@ final class DictationSession {
     private var usingLocal = false
     private var connected = false
 
-    init(allowLocal: Bool, onStatus: @escaping (String) -> Void) {
+    init(allowLocal: Bool, onPreview: ((String) -> Void)? = nil, onStatus: @escaping (String) -> Void) {
         self.allowLocal = allowLocal
+        self.onPreview = onPreview
         self.onStatus = onStatus
     }
 
     func start() {
         guard !ended, remote == nil else { return }
-        guard let token = Pairing.token else {
+        guard let (client, request) = Pairing.connection() else {
             Task { [weak self] in self?.lostConnection() }
             return
         }
         onStatus("连接私有服务…")
         let pipe = AsyncStream<Data>.makeStream()
         frames = pipe.continuation
-        let client = PinnedTransport.shared.makeSession()
-        let ws = client.webSocketTask(with: PinnedTransport.request("dictate", token: token))
+        let ws = client.webSocketTask(with: request)
         self.socket = ws
         ws.resume()
         setTimeout(allowLocal ? 3 : 5)
@@ -50,17 +51,36 @@ final class DictationSession {
                     self?.deadline?.cancel()
                     self?.onStatus("已连接私有服务")
                 }
-                try await ws.send(.string(#"{"type":"start"}"#))
-                for await frame in pipe.stream {
-                    try Task.checkCancellation()
-                    try await ws.send(.data(frame))
+                let start = self?.onPreview == nil ? #"{"type":"start"}"# : #"{"type":"start","preview":true}"#
+                try await ws.send(.string(start))
+                let upload = Task {
+                    do {
+                        for await frame in pipe.stream {
+                            try Task.checkCancellation()
+                            try await ws.send(.data(frame))
+                        }
+                        try Task.checkCancellation()
+                        try await ws.send(.string(#"{"type":"finish"}"#))
+                    } catch {
+                        ws.cancel()
+                        throw error
+                    }
                 }
-                try Task.checkCancellation()
-                try await ws.send(.string(#"{"type":"finish"}"#))
-                let reply = try await Self.next(ws)
-                guard reply.type == "final", let text = reply.text else { throw HushError.unavailable }
-                return text
+                defer { upload.cancel() }
+                while true {
+                    let reply = try await Self.next(ws)
+                    try Task.checkCancellation()
+                    guard let text = reply.text else { throw HushError.unavailable }
+                    if reply.type == "partial" {
+                        if self?.ended == false { self?.onPreview?(String(text.suffix(100))) }
+                        continue
+                    }
+                    guard reply.type == "final", self?.ended == true else { throw HushError.unavailable }
+                    try await upload.value
+                    return text
+                }
             } catch {
+                if (ws.response as? HTTPURLResponse)?.statusCode == 401 { Pairing.rejected(request) }
                 if !Task.isCancelled { self?.lostConnection() }
                 throw HushError.unavailable
             }

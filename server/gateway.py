@@ -86,8 +86,8 @@ async def preheat(warmed):
             await asyncio.sleep(8)
 
 
-async def session(ws, http):
-    if not await ready(http):
+async def session(ws, http, active=None, local=None):
+    if local is None and not await ready(http):
         await ws.send_json({"type":"error","code":"unavailable"})
         return
     await ws.send_json({"type":"ready"})
@@ -95,9 +95,27 @@ async def session(ws, http):
     tasks = []
     total = 0
     started = False
+    next_check = 0
+    preview = False
+    partial = None
+    next_preview = 3 * engine.BPS
+    earliest = 0
+
+    async def draft(audio):
+        try:
+            text, _ = await engine.recognize(http, audio, timeout=3)
+            if text and (not active or active()):
+                await ws.send_json({"type":"partial", "text":text[-100:]})
+        except Exception:
+            pass  # A provisional result must never abort the final transcription.
+
     try:
         while True:
             msg = await ws.receive(timeout=20)
+            if active and time.monotonic() >= next_check:
+                if not active():
+                    return
+                next_check = time.monotonic()+2
             if msg.type == WSMsgType.BINARY and started:
                 if not msg.data or len(msg.data) % 2:
                     break
@@ -106,24 +124,40 @@ async def session(ws, http):
                     await ws.send_json({"type":"error","code":"duration"})
                     return
                 buf.extend(msg.data)
-                if len(buf) >= 24*engine.BPS:
+                if (preview and total >= next_preview and time.monotonic() >= earliest
+                        and (partial is None or partial.done())):
+                    partial = asyncio.create_task(draft(bytes(buf[-8*engine.BPS:])))
+                    next_preview = total + 3*engine.BPS
+                    earliest = time.monotonic()+2.5
+                if local is None and len(buf) >= 24*engine.BPS:
                     end = engine.cut(buf)
                     tasks.append(asyncio.create_task(engine.recognize(http, bytes(buf[:end]))))
                     del buf[:end]
                 continue
             if msg.type != WSMsgType.TEXT:
                 break
-            op = json.loads(msg.data).get("type")
+            command = json.loads(msg.data)
+            op = command.get("type")
             if op == "start" and not started:
                 started = True
+                preview = local is None and command.get("preview") is True
             elif op == "cancel":
                 return
             elif op == "finish" and started:
+                if active and not active():
+                    return
+                if partial:
+                    partial.cancel()
+                    await asyncio.gather(partial, return_exceptions=True)
+                    partial = None
                 began = time.monotonic()
-                if buf:
-                    tasks.append(asyncio.create_task(engine.recognize(http, bytes(buf))))
-                    buf.clear()
-                processing = asyncio.create_task(engine.assemble(http, tasks))
+                if local is not None:
+                    processing = asyncio.create_task(local(bytes(buf)))
+                else:
+                    if buf:
+                        tasks.append(asyncio.create_task(engine.recognize(http, bytes(buf))))
+                    processing = asyncio.create_task(engine.assemble(http, tasks))
+                buf.clear()
                 # During inference the client can still cancel the in-flight job.
                 watch = asyncio.create_task(ws.receive())
                 try:
@@ -133,6 +167,8 @@ async def session(ws, http):
                         await asyncio.gather(processing, return_exceptions=True)
                         return
                     text = await processing
+                    if active and not active():
+                        return
                     await ws.send_json({"type":"final","text":text})
                     log.info("finish_ms=%d", (time.monotonic() - began)*1000)
                 finally:
@@ -144,14 +180,17 @@ async def session(ws, http):
                 break
     finally:
         buf.clear()
+        if partial:
+            tasks.append(partial)
         for task in tasks:
             task.cancel()
         await asyncio.gather(*tasks, return_exceptions=True)
 
 
-def create_app(folder=BASE, warmup=False):
-    devices = Devices(folder)
-    limit = asyncio.Semaphore(3)
+def create_app(folder=BASE, warmup=False, members=None, local=None):
+    devices = members if members is not None else Devices(folder)
+    busy = set()
+    limit = asyncio.Semaphore(1 if local is not None else 3)
     app = web.Application(client_max_size=2048)
     headers = {"Cache-Control":"no-store"}
     warmed = asyncio.Event()
@@ -171,7 +210,7 @@ def create_app(folder=BASE, warmup=False):
         if not role(request):
             raise web.HTTPUnauthorized()
         async with ClientSession(trust_env=False) as http:
-            return web.json_response({"ready":warmed.is_set() and await ready(http)},headers=headers)
+            return web.json_response({"ready":local is not None or (warmed.is_set() and await ready(http))},headers=headers)
 
     async def invite(request):
         if role(request) != "admin":
@@ -188,16 +227,24 @@ def create_app(folder=BASE, warmup=False):
         return web.json_response({"token":token},headers=headers)
 
     async def dictate(request):
-        if not role(request) or request.headers.get("Origin"):
+        user = role(request)
+        if not user or request.headers.get("Origin") or request.query_string:
             raise web.HTTPUnauthorized()
-        if limit.locked() or not warmed.is_set():
+        if limit.locked() or not warmed.is_set() or user in busy:
             raise web.HTTPServiceUnavailable()
         async with limit:
             ws = web.WebSocketResponse(max_msg_size=65536, compress=False, heartbeat=15)
-            await ws.prepare(request)
+            active = None
+            if members is not None:
+                busy.add(user)
+                def active():
+                    return role(request) == user
             try:
+                await ws.prepare(request)
                 async with ClientSession(trust_env=False,timeout=ClientTimeout(total=30)) as http:
-                    await asyncio.wait_for(session(ws,http),timeout=engine.MAX_SECONDS+40)
+                    await asyncio.wait_for(session(ws,http,active,local),timeout=engine.MAX_SECONDS+40)
+            except web.HTTPException:
+                raise
             except (ConnectionError, asyncio.TimeoutError):
                 log.info("connection_interrupted")
             except Exception:
@@ -208,11 +255,14 @@ def create_app(folder=BASE, warmup=False):
                     except ConnectionError:
                         pass
             finally:
-                await ws.close()
+                busy.discard(user)
+                if ws.prepared:
+                    await ws.close()
             return ws
 
-    app.add_routes([web.get("/v1/dictate",dictate),web.get("/v1/status",status),
-                    web.post("/v1/invite",invite),web.post("/v1/pair",enroll)])
+    app.add_routes([web.get("/v1/dictate",dictate),web.get("/v1/status",status)])
+    if members is None:
+        app.add_routes([web.post("/v1/invite",invite),web.post("/v1/pair",enroll)])
     return app
 
 

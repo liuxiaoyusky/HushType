@@ -19,7 +19,7 @@ def main():
     options = argparse.ArgumentParser(description=__doc__)
     options.add_argument("--bundle-id", required=True, help="App ID, e.g. org.example.hushtype")
     options.add_argument("--team", required=True, help="Apple development team ID")
-    options.add_argument("--host", help="DNS name on your private network. Omit for Mac-only offline use.")
+    options.add_argument("--host", help="Private pairing hostname. Omit for local-only, Feishu or invitation access.")
     args = options.parse_args()
     if not is_domain(args.bundle_id.lower()) or args.bundle_id.lower() == BUNDLE:
         options.error("use your own reverse-DNS bundle identifier")

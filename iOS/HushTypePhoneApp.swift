@@ -64,6 +64,10 @@ private struct PhoneHome: View {
         .sheet(isPresented: $pairing, onDismiss: dictation.refreshPairing) {
             PairingView()
         }
+        .onReceive(NotificationCenter.default.publisher(for: MemberAccount.changed)) { _ in
+            sampleField = ""
+            dictation.accountChanged()
+        }
         .onChange(of: scenePhase) { _, phase in
             if phase == .background {
                 fieldFocused = false
@@ -139,7 +143,9 @@ private struct PhoneHome: View {
         case .idle:
             if dictation.isOffline { "手机离线后无法听写，连网后可再试。" }
             else if let notice = dictation.notice { notice }
-            else { "语音仅交给已配对的私有服务处理。录音和听写正文不留历史。" }
+            else if let member = MemberAccount.current { "语音仅交给 "+member.origin.host+" 处理。轻声不保存录音和听写历史。" }
+            else if MemberAccount.selected { "请重新登录或切换到个人配对。" }
+            else { "语音仅交给你连接的私有服务处理。轻声不保存录音和听写历史。" }
         case .starting: "正在准备麦克风和私有连接。"
         case .recording:
             if dictation.keyboardJob { "请回到原来的输入框，说完点轻声键盘上的对勾。" }
@@ -157,7 +163,7 @@ private struct PhoneHome: View {
                     dictation.tryMicrophone()
                 }
             } else {
-                action("配对私有服务", icon: "link") { pairing = true }
+                action("登录或配对", icon: "link") { pairing = true }
             }
         } else {
             if dictation.stage == .recording && !dictation.keyboardJob {
@@ -193,10 +199,10 @@ private struct PhoneHome: View {
                 Image(systemName: "lock.shield")
                     .foregroundStyle(accent)
                     .accessibilityHidden(true)
-                Text("私有连接")
+                Text("账号与连接")
                     .font(.subheadline.weight(.semibold))
                 Spacer(minLength: 4)
-                Text(dictation.paired ? "已配对" : "未配对")
+                Text(dictation.paired ? (MemberAccount.current?.method.rawValue ?? "已配对") : "未连接")
                     .font(.subheadline)
                     .foregroundStyle(.secondary)
                 Image(systemName: "chevron.right")

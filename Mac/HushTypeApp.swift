@@ -32,10 +32,20 @@ final class HushTypeDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate, N
     private var setupWindow: NSWindow?
     private var resultWindow: NSWindow?
     private var historyWindow: NSWindow?
-    private let history = HistoryArchive()
+    private var currentArchive: HistoryArchive?
+    private var history: HistoryArchive? {
+        let scope = MemberAccount.current?.scope
+        guard !MemberAccount.selected || scope != nil else { return nil }
+        if currentArchive == nil { currentArchive = HistoryArchive(scope:scope) }
+        return currentArchive
+    }
+    private var recentID: UUID?
+    private var generation = UUID()
+    private var reinserting: Task<Void, Never>?
     private lazy var shortcuts = GlobalShortcuts(
         toggle: { [weak self] in self?.toggle() },
-        cancel: { [weak self] in self?.cancelRecording() }
+        cancel: { [weak self] in self?.cancelRecording() },
+        reinsert: { [weak self] in self?.reinsert() }
     )
     private lazy var hud = RecordingHUD(
         finish: { [weak self] in self?.finish() },
@@ -46,6 +56,7 @@ final class HushTypeDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate, N
     func applicationDidFinishLaunching(_ notification: Notification) {
         NSApp.setActivationPolicy(.accessory)
         setup.shortcutAvailable = shortcuts.install()
+        setup.reinsertAvailable = shortcuts.canReinsert
         setup.functionKeyAvailable = shortcuts.installFunctionKey()
         setup.showHistory = { [weak self] in self?.openHistory() }
         setup.tryVoice = { [weak self] in
@@ -65,6 +76,8 @@ final class HushTypeDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate, N
                                                          name: NSWorkspace.willSleepNotification, object: nil)
         NotificationCenter.default.addObserver(self, selector: #selector(audioChanged(_:)),
                                                name: .AVAudioEngineConfigurationChange, object: nil)
+        NotificationCenter.default.addObserver(self, selector: #selector(accountChanged(_:)),
+                                               name: MemberAccount.changed, object: nil)
 
         if !UserDefaults.standard.bool(forKey: "hasOpenedHushTypeSetup") {
             DispatchQueue.main.async { [weak self] in self?.openSetup() }
@@ -102,10 +115,14 @@ final class HushTypeDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate, N
         if hud.content.hasResult || resultWindow != nil {
             menu.addItem(menuItem("查看听写结果", #selector(showResult)))
         }
+        if recentID != nil && utterance == nil {
+            let suffix = setup.reinsertAvailable ? "   ⌃⌥V" : ""
+            menu.addItem(menuItem("补填上一句" + suffix, #selector(reinsert)))
+        }
         menu.addItem(.separator())
         menu.addItem(menuItem("听写历史…", #selector(openHistory)))
         menu.addItem(menuItem("设置与使用说明…", #selector(openSetup), key: ","))
-        menu.addItem(menuItem(setup.paired ? "管理配对…" : "配对…", #selector(openPairing)))
+        menu.addItem(menuItem("账号与连接…", #selector(openPairing)))
         menu.addItem(.separator())
         menu.addItem(menuItem("退出轻声", #selector(quit), key: "q"))
     }
@@ -123,7 +140,10 @@ final class HushTypeDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate, N
     }
 
     private func start(preview: Bool = false) {
-        guard locatingInput == nil else { return }
+        guard locatingInput == nil, reinserting == nil, !setup.showingPairing else { return }
+        guard !MemberAccount.selected || MemberAccount.current != nil else { openPairing(); return }
+        generation = UUID()
+        recentID = nil
         setup.refresh()
         guard setup.microphone == .authorized else {
             openSetup()
@@ -152,7 +172,13 @@ final class HushTypeDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate, N
         resultWindow?.close()
         let id = UUID()
         let recorder = PCMRecorder()
-        let session = DictationSession(allowLocal: true) { [weak self] status in
+        let draft: (String) -> Void = { [weak self] text in
+            guard let self, self.utterance?.id == id, self.processing == nil else { return }
+            var content = self.hud.content
+            content.draft = text
+            self.hud.show(content)
+        }
+        let session = DictationSession(allowLocal: true, onPreview: setup.livePreview ? draft : nil) { [weak self] status in
             self?.showSessionStatus(status, id: id)
         }
         let emptyWindow = target == nil && !preview ? InputTarget.frontWindow() : nil
@@ -177,9 +203,14 @@ final class HushTypeDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate, N
         }
         updateMenuIcon()
         recordingDeadline = Task { [weak self] in
-            try? await Task.sleep(for: .seconds(300))
-            guard !Task.isCancelled, self?.utterance?.id == id else { return }
-            self?.finish()
+            try? await Task.sleep(for: .seconds(270))
+            guard !Task.isCancelled, let self, self.utterance?.id == id else { return }
+            var warning = self.hud.content
+            warning.status = "剩余 30 秒 · 到时自动整理"
+            self.hud.show(warning)
+            try? await Task.sleep(for: .seconds(30))
+            guard !Task.isCancelled, self.utterance?.id == id else { return }
+            self.finish()
         }
     }
 
@@ -237,7 +268,7 @@ final class HushTypeDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate, N
             return
         }
         let destination = target?.canInsert() == true ? target : nil
-        let inserted = await destination?.insert(result) == true
+        let inserted = await destination?.insert(result, allowTemporaryPaste:setup.allowTemporaryPaste) == true
         guard utterance?.id == id else { return }
         clearUtterance()
         var feedback = RecordingHUD.Content.completed(result, inserted: inserted, preview: recording.preview,
@@ -249,16 +280,53 @@ final class HushTypeDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate, N
         }
         hud.show(feedback)
         if inserted { scheduleFeedbackDismissal() }
-        guard !recording.preview else { return }
+        guard !recording.preview, let history else { return }
+        let current = generation
         do {
-            try await history.add(result)
+            let saved = try await history.add(result)
+            guard generation == current else { return }
+            recentID = saved.id
             setup.historyRevision += 1
         } catch {
-            guard utterance == nil, hud.content.hasResult, hud.content.result == result else { return }
+            guard generation == current, utterance == nil, hud.content.hasResult, hud.content.result == result else { return }
             feedbackDismissal?.cancel()
             hud.show(.init(mode: .result, status: inserted ? "已填入 · 历史保存失败" : "历史保存失败，请复制本次结果",
                            result: result))
         }
+    }
+
+    @objc private func reinsert() {
+        guard utterance == nil, locatingInput == nil, reinserting == nil, !setup.showingPairing,
+              !MemberAccount.selected || MemberAccount.current != nil else { return }
+        guard let id = recentID else { showIssue("本次没有可补填的听写。"); return }
+        feedbackDismissal?.cancel()
+        reinserting = Task { [weak self] in
+            guard let self else { return }
+            defer { self.reinserting = nil }
+            let captured = await InputTarget.capture()
+            guard !Task.isCancelled, self.recentID == id else { return }
+            guard case .available(let target) = captured else {
+                self.showIssue("请先点选可输入的普通文本框。")
+                return
+            }
+            let entry = try? await self.history?.entry(id)
+            guard !Task.isCancelled, self.recentID == id else { return }
+            guard let entry else {
+                self.recentID = nil
+                self.showIssue("上一句已删除或无法读取。")
+                return
+            }
+            let inserted = await target.insert(entry.text, allowTemporaryPaste:self.setup.allowTemporaryPaste)
+            guard !Task.isCancelled, self.recentID == id else { return }
+            self.hud.show(.completed(entry.text, inserted:inserted))
+            if inserted { self.scheduleFeedbackDismissal() }
+        }
+    }
+
+    @objc private func accountChanged(_ notification: Notification) {
+        clearSensitiveState()
+        currentArchive = nil
+        setup.refresh()
     }
 
     private func fail(_ error: Error, id: UUID) {
@@ -359,6 +427,7 @@ final class HushTypeDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate, N
     }
 
     @objc private func openHistory() {
+        guard let history else { openPairing(); return }
         if historyWindow == nil {
             let window = NSWindow(contentRect: .zero,
                                   styleMask: [.titled, .closable, .resizable], backing: .buffered, defer: false)
@@ -408,6 +477,13 @@ final class HushTypeDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate, N
     }
 
     @objc private func sleeping(_ notification: Notification) {
+        clearSensitiveState()
+    }
+
+    private func clearSensitiveState() {
+        generation = UUID()
+        recentID = nil
+        reinserting?.cancel()
         dismiss()
         TemporaryPaste.current?.restore()
         resultWindow?.close()

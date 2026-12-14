@@ -11,8 +11,10 @@ final class RecordingHUD {
         var mode: Mode
         var status: String
         var result: String = ""
+        var draft: String = ""
 
         var hasResult: Bool { !result.isEmpty && (mode == .success || mode == .result) }
+        var hasDraft: Bool { mode == .recording && !draft.isEmpty }
 
         static func completed(_ text: String, inserted: Bool, preview: Bool = false, attempted: Bool = true) -> Content {
             Content(mode: inserted ? .success : .result,
@@ -53,7 +55,7 @@ final class RecordingHUD {
             anchorScreen = NSScreen.screens.first(where: { $0.frame.contains(pointer) }) ?? NSScreen.main
         }
         guard let frame = (anchorScreen ?? NSScreen.main)?.visibleFrame else { return }
-        let width: CGFloat = min(content.hasResult ? 422 : 342, frame.width - 24)
+        let width: CGFloat = min(content.hasResult || content.hasDraft ? 422 : 342, frame.width - 24)
         let height: CGFloat
         switch content.mode {
         case .success, .result:
@@ -61,6 +63,7 @@ final class RecordingHUD {
                 .reduce(0) { $0 + max(1, ($1.utf16.count + 21) / 22) }
             height = 100 + 23 * CGFloat(min(lines, content.mode == .success ? 2 : 5))
         case .issue: height = 76
+        case .recording where content.hasDraft: height = 109
         default: height = 68
         }
         let windowFrame = NSRect(x: frame.midX - width / 2, y: frame.minY + 26, width: width, height: height)
@@ -159,6 +162,16 @@ private struct HUDView: View {
         Group {
             if hud.content.hasResult {
                 resultCard
+            } else if hud.content.hasDraft {
+                VStack(spacing: 7) {
+                    controls.frame(height: 48)
+                    HStack(spacing: 8) {
+                        Text("预览").font(.system(size: 11, weight: .medium)).foregroundStyle(mint)
+                        Text(hud.content.draft).privacySensitive()
+                            .font(.system(size: 14)).lineLimit(2).truncationMode(.head)
+                            .frame(maxWidth: .infinity, alignment: .leading)
+                    }.padding(.horizontal, 20)
+                }
             } else {
                 controls
             }

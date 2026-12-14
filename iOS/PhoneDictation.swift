@@ -91,6 +91,15 @@ final class PhoneDictation: ObservableObject {
         paired = Pairing.isConfigured
     }
 
+    func accountChanged() {
+        cancel()
+        previewResult = nil
+        notice = nil
+        if bridge == nil { bridge = try? PhoneBridge() }
+        if let exchange = try? bridge?.current() { try? bridge?.discard(exchange.id) }
+        refreshPairing()
+    }
+
     func receiveRecordingURL(_ url: URL) {
         guard url.scheme == "hushtype", url.host == "record" else { return }
         startTimer()

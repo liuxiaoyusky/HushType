@@ -10,7 +10,7 @@ import struct
 import time
 
 ROOT = Path(__file__).resolve().parent
-sys.path[:0] = [str(ROOT.parent), str(ROOT.parent/"vendor")]
+sys.path[:0] = [str(ROOT.parent), str(ROOT.parent/"vendor"), str(ROOT.parent/".build"/"vendor")]
 os.environ.update(HF_HUB_OFFLINE="1", MODELSCOPE_OFFLINE="1", HF_HUB_DISABLE_TELEMETRY="1",
                   DO_NOT_TRACK="1", TOKENIZERS_PARALLELISM="false")
 from processing.guard import REVIEW, comparison, editor_input, evaluate, finalize, needs_edit, prompt, text_blocks

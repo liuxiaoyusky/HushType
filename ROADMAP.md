@@ -4,19 +4,23 @@
 
 优先级参考了[闪电说的最新反馈](https://shandianshuo.featurebase.app/)和[高票建议](https://shandianshuo.featurebase.app/?sortBy=upvotes%3Adesc)，并结合轻声的隐私边界取舍。链接指向其他产品的公开讨论，便于理解使用场景。两项目相互独立。
 
+## 接入方式
+
+保留单机和私人配对。已提供[独立成员入口](docs/ACCESS.md)，企业用飞书登录，家庭用机主邀请。外出只需连接自己的 HTTPS/WSS 域名，管理员接口和模型留在内网。模拟授权覆盖跨企业拒绝、单次兑换、撤销、账号切换和历史隔离。正式部署还需要真实飞书企业和外网验收。
+
 ## 先做 · 说完就能用
 
 | 场景与反馈 | 已有能力 | 下一步怎样算做好 |
 | --- | --- | --- |
 | [有转写却没填到光标处](https://shandianshuo.featurebase.app/p/yi-jing-shi-bie-wen-ben-bu-xian-shi) | 原生控件直接写入，网页编辑器定向输入，部分聊天软件临时粘贴。未确认时保留结果 | 在微信、飞书、Paseo、浏览器和原生编辑器逐一验证空框、替换选区、长句和中文输入法。每次恰好写入一份，界面与应用草稿一致 |
-| [换回输入框后补填上一句](https://shandianshuo.featurebase.app/p/zhi-chi-zi-ding-yi-kuai-jie-jianjiang-zui-jin) | 可从结果卡或本机历史复制 | 支持用户主动按快捷键，把上一句补入当前光标。无焦点、密码框或上次已取消均不写入。无需重录 |
-| [听写覆盖了自己的剪贴板](https://shandianshuo.featurebase.app/p/yong-liao-shan-dian-shuoshuo-de-nei-rong-jiu-hui) | 临时粘贴后尝试恢复原有多项和多种格式，用户新复制的内容优先 | 对延迟取件、图片和文件逐项测试。无法完整恢复时保留结果卡。增加完全禁用临时粘贴的选项 |
+| [换回输入框后补填上一句](https://shandianshuo.featurebase.app/p/zhi-chi-zi-ding-yi-kuai-jie-jianjiang-zui-jin) | 可按 ⌃⌥V 或从菜单栏把上一句补入当前光标。取消、删除、切换账号和休眠后旧句失效 | 验证更多聊天编辑器的空框、选区和输入法组合状态 |
+| [听写覆盖了自己的剪贴板](https://shandianshuo.featurebase.app/p/yong-liao-shan-dian-shuoshuo-de-nei-rong-jiu-hui) | 临时粘贴后尝试恢复原有多项和多种格式，用户新复制的内容优先。可在设置中禁用自动临时粘贴 | 对延迟取件、图片和文件逐项测试。无法完整恢复时保留结果卡 |
 | [开头容易丢字](https://shandianshuo.featurebase.app/p/060-macban-ben-you-ming-xian-chi-shou-zi-wen) | 启动和录音都有状态提示 | 分开测按键到收音、停止到出字、出字到填入。冷启动、切耳机和网络重连时也要检查第一个词 |
 
 ## 接着做 · 说的时候也有反馈
 
-- **实时预览**。参考[录音时看见文字](https://shandianshuo.featurebase.app/p/shi-fou-ke-yi-kao-lu-jia-rushi-shi-wen)和[流式上屏](https://shandianshuo.featurebase.app/p/xi-wangzhi-jie-shuo-zhi-chi-zhen-zheng-de-zhu)。当前边录边传，只返回最终稿。优先在轻声浮窗中显示可修正的草稿。停录校验后才写入目标，取消时第三方应用里不留半句。
-- **长段落**。参考[五分钟上限](https://shandianshuo.featurebase.app/p/zhi-jie-shuo-de-dan-ci-lu-yin-bei-ying)。先在即将到时前提醒，再验证分段衔接、跨段改口和掉线恢复。端到端测试通过后再调整上限。
+- **实时预览**。参考[录音时看见文字](https://shandianshuo.featurebase.app/p/shi-fou-ke-yi-kao-lu-jia-rushi-shi-wen)和[流式上屏](https://shandianshuo.featurebase.app/p/xi-wangzhi-jie-shuo-zhi-chi-zhen-zheng-de-zhu)。已支持 Mac 连接 GPU 服务后在浮窗内预览最近一段，停录完成整理后才写入目标。下一步测长段衔接和多人并发时的延迟。
+- **长段落**。参考[五分钟上限](https://shandianshuo.featurebase.app/p/zhi-jie-shuo-de-dan-ci-lu-yin-bei-ying)。Mac 已在剩余 30 秒时提醒。下一步验证分段衔接、跨段改口和掉线恢复。端到端测试通过后再调整上限。
 - **键盘交接**。参考[移动端需求](https://shandianshuo.featurebase.app/p/hui-you-yi-dong-duan-de-kai-fa-ji-hua)。在 iPhone 上减少来回切换，明确区分「请打开主 App」「正在录音」「请确认填入位置」。键盘重建、锁屏、超时和撤销时不交给新输入框。
 
 ## 持续改进 · 少改专有名词，少打扰
@@ -27,6 +31,6 @@
 
 ## 一直保留的边界
 
-不自动发送，不读取其他窗口或聊天正文，不把音频或草稿转交公共 AI 服务。当前是个人部署。多人服务需要按身份隔离数据、独立授权和跨账号访问测试。没有这些保障之前，服务端不集中保存听写历史。
+不自动发送，不读取其他窗口或聊天正文，不把音频或草稿转交公共 AI 服务。成员入口已有独立授权，Mac 按服务和账号加密隔离。服务端不集中保存听写历史。若后续增加团队历史，先完成逐用户加密、数据用途授权、访问审计和两账号交叉验收。
 
 提交兼容性反馈时，请提供系统版本、应用版本、输入框类型、复现步骤与合成例句。请不要上传真实聊天、密钥或录音。

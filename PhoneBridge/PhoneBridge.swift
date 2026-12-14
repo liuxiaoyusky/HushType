@@ -13,7 +13,7 @@ struct PhoneBridge {
 
         var message: String {
             switch self {
-            case .unavailable: "暂时无法连接私有服务，请检查网络和配对。"
+            case .unavailable: "暂时无法连接，请打开轻声检查网络和登录状态。"
             case .microphone: "无法使用麦克风，请在「设置」中检查权限。"
             case .interrupted: "听写已中断，请重新开始。"
             case .noSpeech: "没有听清，请再试一次。"

@@ -75,6 +75,52 @@ class GatewayTests(AioHTTPTestCase):
             self.assertEqual((await ws.receive()).type,WSMsgType.CLOSE)
             mock.assert_not_awaited()
 
+    async def test_preview_is_provisional_and_optional(self):
+        with patch.object(gateway, "ready", AsyncMock(return_value=True)), \
+             patch.object(engine, "recognize", AsyncMock(side_effect=[("temporary","en"),("final","en")])), \
+             patch.object(engine, "tidy", AsyncMock(return_value="Finished.")) as edit:
+            ws = await self.client.ws_connect("/v1/dictate", headers=self.admin)
+            self.assertEqual((await ws.receive_json())["type"], "ready")
+            await ws.send_json({"type":"start", "preview":True})
+            for _ in range(3):
+                await ws.send_bytes(b"\x01\x02"*16000)
+            self.assertEqual(await ws.receive_json(timeout=1), {"type":"partial","text":"temporary"})
+            edit.assert_not_awaited()
+            await ws.send_json({"type":"finish"})
+            self.assertEqual(await ws.receive_json(timeout=1), {"type":"final","text":"Finished."})
+            edit.assert_awaited_once()
+            await ws.close()
+        with patch.object(engine, "recognize", AsyncMock()) as recognize:
+            ws = await self.connect()
+            for _ in range(5):
+                await ws.send_bytes(b"\x01\x02"*16000)
+            await ws.send_json({"type":"cancel"})
+            await ws.receive()
+            recognize.assert_not_called()
+
+    async def test_slow_preview_does_not_queue_or_delay_finish(self):
+        running, cancelled = asyncio.Event(), asyncio.Event()
+        async def recognize(_, pcm, **kwargs):
+            if running.is_set():
+                return "Done.", "en"
+            running.set()
+            try:
+                await asyncio.sleep(5)
+            finally:
+                cancelled.set()
+        with patch.object(gateway, "ready", AsyncMock(return_value=True)), \
+             patch.object(engine, "recognize", recognize), patch.object(engine, "tidy", AsyncMock(return_value="Done.")):
+            ws = await self.client.ws_connect("/v1/dictate", headers=self.admin)
+            await ws.receive_json()
+            await ws.send_json({"type":"start", "preview":True})
+            for _ in range(10):
+                await ws.send_bytes(b"\x01\x02"*16000)
+            await asyncio.wait_for(running.wait(), 1)
+            await ws.send_json({"type":"finish"})
+            self.assertEqual(await ws.receive_json(timeout=1), {"type":"final","text":"Done."})
+            self.assertTrue(cancelled.is_set())
+            await ws.close()
+
     async def test_long_audio_is_processed_before_stop(self):
         started = asyncio.Event()
         async def transcribe(_, pcm):

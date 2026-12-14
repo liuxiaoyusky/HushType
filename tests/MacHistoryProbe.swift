@@ -7,6 +7,17 @@ struct MacHistoryProbe {
         let temp = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
         defer { try? FileManager.default.removeItem(at: temp) }
         let key = SymmetricKey(size: .bits256)
+        let a = HistoryArchive(scope: "alice", folder: temp, key: { key })
+        let b = HistoryArchive(scope: "bob", folder: temp, key: { key })
+        let test = try await a.add("A private test phrase")
+        let fromA = try await a.entry(test.id)
+        let fromB = try await b.entry(test.id)
+        let listB = try await b.read()
+        precondition(fromA == test && fromB == nil && listB.entries.isEmpty)
+        try await a.remove([test.id])
+        let removed = try await a.entry(test.id)
+        precondition(removed == nil)
+        print("Passed: different member folders, no replay of deleted sentences")
         let history = HistoryArchive(folder: temp, key: { key })
         let first = try await history.add("明天下午四点半见。", at: Date(timeIntervalSince1970: 100))
         let second = try await history.add("聽日先覆 Alice，唔好改時間。")
@@ -14,6 +25,7 @@ struct MacHistoryProbe {
         let records = try await reopened.read().entries
         precondition(records == [second, first])
         let files = try FileManager.default.contentsOfDirectory(at: temp, includingPropertiesForKeys: nil)
+            .filter { $0.pathExtension == "hush" }
         precondition(files.count == 2)
         for file in files {
             let data = try Data(contentsOf: file)
@@ -48,7 +60,7 @@ struct MacHistoryProbe {
             fatalError("Plaintext fallback")
         } catch {}
         let finalFiles = try FileManager.default.contentsOfDirectory(atPath: temp.path)
-        precondition(finalFiles == ["unrelated.txt"])
+        precondition(finalFiles.sorted() == ["Members","unrelated.txt"])
         print("Passed: wrong key and tampering rejected, scoped deletion, no plaintext fallback")
     }
 }

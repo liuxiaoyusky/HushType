@@ -167,7 +167,7 @@ struct InputTarget {
         return current.location == selection.location && current.length == selection.length
     }
 
-    func insert(_ text: String, pasteboard: NSPasteboard? = nil) async -> Bool {
+    func insert(_ text: String, pasteboard: NSPasteboard? = nil, allowTemporaryPaste: Bool = true) async -> Bool {
         guard !text.isEmpty, !Task.isCancelled, canInsert() else { return false }
 
         if route == .direct {
@@ -176,7 +176,10 @@ struct InputTarget {
             // Only an explicit refusal is safe to retry. A timeout may have committed the text.
             guard result == .attributeUnsupported || result == .notImplemented else { return false }
         }
-        if route != .keyboard { return await paste(text, board: pasteboard ?? .general) }
+        if route != .keyboard {
+            guard allowTemporaryPaste else { return false }
+            return await paste(text, board: pasteboard ?? .general)
+        }
 
         // WebKit can acknowledge AXSelectedText without updating the DOM. Post
         // one Unicode edit only to the original process and never synthesize Return.

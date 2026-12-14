@@ -12,6 +12,20 @@ python3 -m venv .build/test
 
 覆盖普通话改口、粤语日期、英文、中英混说、人名、否定、金额、模型超时、提示词注入、配对码过期、取消及分段合并。网关测试在回环地址使用模拟推理，不会联系真实模型。可另外运行 `docker compose -f server/compose.yaml config --quiet` 检查部署模板，无需启动容器。
 
+## 可选成员入口
+
+以下测试在本机回环地址启动临时服务。第一条仅校验 Compose 配置。第二条需要 Nginx 和 OpenSSL，使用临时证书和模拟的飞书服务，验证授权码换取、TLS 1.3、WSS、管理路径隔离和登出撤销，不需要真实应用密钥。
+
+```sh
+docker compose -f server/compose.yaml -f server/compose.access.yaml config --quiet
+PYTHONPATH=. .build/test/bin/python -B tests/smoke_access.py
+PYTHONPATH=. .build/test/bin/python -B tests/smoke_access.py --passthrough
+```
+
+最后一条增加仅转发密文的 TCP 层，需要 Nginx 的 stream 和 http_realip 模块。两种测试都只监听本机，不会更改系统证书信任或关联真实域名。
+
+单元测试覆盖了错误企业、无身份、过期和重复回调、错误的 PKCE 验证串、邀请并发兑换、账号隔离、同账号重复连接、双账号并发、推理中撤销和慢预览。按下文生成合成样本并配置本机模型后，再运行 `PYTHONPATH=. .build/test/bin/python -B tests/smoke_home.py` 验证家庭 CPU 听写。在有真实模型且能解析 `asr` 和 `editor` 的隔离容器内，可用 `PYTHONPATH=.:vendor python3 -B tests/smoke_member_models.py` 验证成员登录、预览、最终稿和取消。只挂载测试代码、OpenCC 和合成样本，不需要用户凭据。
+
 ## 编译模板
 
 这些命令不安装应用。模板使用保留域名，不带任何服务证书。已生成个人配置时请将 `xcodegen generate` 换成 `xcodegen generate --spec project.local.yml`，避免本地工程恢复为模板。
@@ -25,12 +39,14 @@ xcodebuild -project HushType.xcodeproj -scheme HushPhone -configuration Debug \
   -destination 'generic/platform=iOS Simulator' -derivedDataPath .build/Xcode build
 ```
 
-在 Xcode 的 HushPhone 方案里选一个 iPhone 模拟器，运行 `BridgeTests`。确认加密交接、取消、过期、一次取件、迟到结果和键盘进程更换都符合预期。真实麦克风与私网测试需要单独准备，没有在常规测试中启用。
+在 Xcode 的 HushPhone 方案里选一个未配置账号的临时 iPhone 模拟器，运行 `BridgeTests` 和 `MemberTests`。后者只在开源模板的模拟器标识下运行。确认加密交接、取消、过期、一次取件、迟到结果、键盘进程更换和跨账号清理都符合预期。真实麦克风与私网测试需要单独准备，没有在常规测试中启用。
 
 ## Mac 控件
 
 ```sh
 sh tests/check_mac.sh shortcuts
+sh tests/check_mac.sh access
+sh tests/check_mac.sh stream
 sh tests/check_mac.sh history
 sh tests/check_mac.sh paste
 sh tests/check_mac.sh hud --snapshots
@@ -49,6 +65,9 @@ sh tests/check_mac.sh input
 | 切换应用、光标、窗口，或结束时仍停在密码框 | 新位置不接收文字，结果保留在轻声 |
 | 编辑器未确认写入 | 不自动重试。保留全文与复制入口，避免双写 |
 | 自动粘贴期间发生新的复制 | 不用旧内容覆盖新复制的内容 |
+| 关闭临时粘贴后尝试只接受粘贴的编辑器 | 保留结果卡，剪贴板不变 |
+| 换到空白输入框后按 ⌃⌥V | 当前账号的上一句只出现一次。新录音取消、休眠、删除或切换账号后不能补填旧句 |
+| 录音收到预览后取消 | 原输入框和历史中都没有半句草稿 |
 
 ## Mac 本机识别
 

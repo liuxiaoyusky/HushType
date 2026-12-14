@@ -28,7 +28,12 @@ struct MacHUDProbe {
                 hud.meter([peak].withUnsafeBytes { Data($0) })
             }
             await check("recording")
+            hud.show(.init(mode: .recording, status: "剩余 30 秒 · 到时自动整理",
+                           draft: "这个 project 明天下午三点，不对，是四点半，我们先在办公室见。"))
+            precondition(!hud.content.hasResult && hud.content.hasDraft)
+            await check("live")
             hud.show(.init(mode: .recording, status: "请点选输入框 · 本机处理"))
+            precondition(!hud.content.hasDraft && hud.content.draft.isEmpty)
             await check("choose-input")
             hud.show(.init(mode: .processing, status: "本机处理 · 正在识别"))
             await check("processing")

@@ -2,7 +2,14 @@ import Foundation
 import AVFAudio
 
 // The test can use a stalled loopback socket only. No real pairing or outbound traffic.
-@MainActor enum Pairing { static var token: String? = nil }
+@MainActor enum Pairing {
+    static var token: String? = nil
+    static func connection() -> (URLSession, URLRequest)? {
+        guard let token else { return nil }
+        return (PinnedTransport.shared.makeSession(), PinnedTransport.request("dictate", token:token))
+    }
+    static func rejected(_ request: URLRequest) { fatalError("unexpected credential use") }
+}
 enum HushError: Error { case unavailable, offline, audio }
 enum PinnedTransport {
     static let shared = PinnedTransport.off
