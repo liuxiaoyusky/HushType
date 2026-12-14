@@ -6,7 +6,7 @@
 | --- | --- | --- |
 | 自己用 Mac | 不登录 | 这台 Mac |
 | 自己通过私网用 iPhone | [原有个人配对](SELF_HOSTING.md) | 自己的 GPU 主机 |
-| 在家用 Mac 给手机和朋友提供听写 | 机主签发的一次性邀请 | 家中常开的 Mac，用 CPU 识别 |
+| 用家里的电脑给手机和朋友提供听写 | 机主签发的一次性邀请 | 常开的 Mac 或 Linux 主机，用 CPU 识别 |
 | 公司同事从外网使用 | 飞书企业自建应用 | 内网 GPU 主机 |
 | 自己有 GPU，想邀请朋友 | 机主签发的一次性邀请 | 家中 GPU 主机 |
 
@@ -36,12 +36,13 @@ Mac / iPhone ── HTTPS / WSS ── 自己控制的网关（TLS 1.3）
 
 在 GPU 部署中，模型和听写进程仅加入内部网络。登录进程单独联网，挂载应用配置，不加入模型网络。它只为获取用户身份调用飞书。可在出口进一步仅放行 `accounts.feishu.cn` 和 `open.feishu.cn` 的 HTTPS。家庭邀请不需要访问飞书。个人网关、设备管理、模型 API 和 SSH 管理权限都不交给成员。
 
+<a id="relay"></a>
 ## 推荐的外网接法 · 密文转发
 
-先选择下方的 Mac 或 GPU 方案并启动内网服务。这一接法替代下面两条 47352 和 47353 的 SSH 转发。公网机器只转发 TCP，TLS 私钥留在内网。公网机器仍能看到源地址、域名等连接元数据。应保护 DNS 和证书签发权限，建议通过受控的 DNS 验证续期。
+先选择下方的 CPU 或 GPU 方案并启动内网服务。这一接法替代下面两条 47352 和 47353 的 SSH 转发。公网机器只转发 TCP，TLS 私钥留在内网。公网机器仍能看到源地址、域名等连接元数据。应保护 DNS 和证书签发权限，建议通过受控的 DNS 验证续期。
 
 1. 公网网关使用 [stream 模板](../server/member.stream.conf)，引入 Nginx 顶层 `stream {}`，不配置 HTTPS 证书。需要支持 [TCP 代理](https://nginx.org/en/docs/stream/ngx_stream_proxy_module.html)。为此服务分配独立的 443 监听地址，或由已有的四层分流器路由该域名。
-2. 在内网主机的 Nginx 上使用 [HTTPS 模板](../server/member.nginx.conf)。修改域名与证书路径，将 `listen 443 ssl;` 换成下面三行。仅信任本机隧道提供的 [PROXY 协议](https://nginx.org/en/docs/http/ngx_http_realip_module.html#real_ip_header)来源。家用 Mac 保留两个原始回环上游。Linux GPU 部署把所有 `127.0.0.1:47352` 改为 `172.29.245.10:8080`，把 `127.0.0.1:47353` 改为 `172.29.246.10:8080`。
+2. 在内网主机的 Nginx 上使用 [HTTPS 模板](../server/member.nginx.conf)。修改域名与证书路径，将 `listen 443 ssl;` 换成下面三行。仅信任本机隧道提供的 [PROXY 协议](https://nginx.org/en/docs/http/ngx_http_realip_module.html#real_ip_header)来源。家用 CPU 部署保留两个原始回环上游。Linux GPU 部署把所有 `127.0.0.1:47352` 改为 `172.29.245.10:8080`，把 `127.0.0.1:47353` 改为 `172.29.246.10:8080`。
 
 ```nginx
 listen 127.0.0.1:8443 ssl proxy_protocol;
@@ -59,11 +60,12 @@ ssh -NT -o BatchMode=yes -o StrictHostKeyChecking=yes -o ExitOnForwardFailure=ye
 
 客户端看到的域名、HTTPS 回调 URL、飞书登录和邀请流程均保持一致。
 
-## 方案一 · 用家中常开的 Mac
+<a id="cpu-host"></a>
+## 方案一 · 用常开的 Mac 或 Linux 主机
 
-适合一台 Apple 芯片 Mac、自己几台设备和少量好友。无需 Docker 或独显。家用服务一次处理一段音频，忙时拒绝新连接，不排队保存录音。仅返回最终稿。机主关机或合盖休眠后，其他设备将无法使用。建议先用短句试音。
+适合一台 Apple 芯片 Mac 或 Linux x86_64 主机、自己几台设备和少量好友。无需 Docker 或独显。家用服务一次处理一段音频，忙时拒绝新连接，不排队保存录音。仅返回最终稿。主机关机或合盖休眠后，其他设备将无法使用。建议先用短句试音。
 
-在仓库根目录按 [Mac 入门](../README.md#先在-mac-上用) 安装本机识别环境、`.build/test` 和 `.build/vendor`，再运行下面两条命令。
+在仓库根目录按[部署指南](DEPLOYMENT.md)安装 sherpa-onnx 或 FunASR、可选的 Ollama、`.build/test` 和 `.build/vendor`。先用 `sh scripts/install_local.sh --check` 检查，再运行下面两条命令。初始化只需要一次。
 
 ```sh
 .build/test/bin/python -B -m server.access init https://voice.example.org --mode invite
@@ -79,6 +81,7 @@ ssh -NT -o BatchMode=yes -o StrictHostKeyChecking=yes -o ExitOnForwardFailure=ye
   -R 127.0.0.1:47353:127.0.0.1:47353 hush-tunnel@edge.example.org
 ```
 
+<a id="gpu-host"></a>
 ## 方案二 · 内网 GPU 主机
 
 ### 1. 准备独立身份

@@ -1,8 +1,8 @@
 <p align="center"><img src="Resources/Brand.xcassets/AppIcon.appiconset/Mac-128@1x.png" width="88" alt="轻声"></p>
 <h1 align="center">轻声 · HushType</h1>
 <p align="center">说普通话、粤语或英语，在光标处得到一份可以检查的草稿。</p>
-<p align="center">Private dictation for macOS and iPhone. Run on a Mac or connect to your own GPU server.</p>
-<p align="center"><a href="#先在-mac-上用">Mac 入门</a> · <a href="docs/SELF_HOSTING.md">自建服务与 iPhone</a> · <a href="docs/ACCESS.md">飞书登录与家庭分享</a> · <a href="docs/TESTING.md">测试</a> · <a href="ROADMAP.md">路线图</a> · <a href="LICENSE">Apache 2.0</a></p>
+<p align="center">Private dictation for macOS and iPhone. Run on a Mac or connect to your own CPU or GPU server.</p>
+<p align="center"><a href="#先在-mac-上用">Mac 入门</a> · <a href="docs/DEPLOYMENT.md">本地与远程部署</a> · <a href="docs/SELF_HOSTING.md">私网与 iPhone</a> · <a href="docs/ACCESS.md">飞书登录与家庭分享</a> · <a href="docs/TESTING.md">测试</a> · <a href="ROADMAP.md">路线图</a> · <a href="LICENSE">Apache 2.0</a></p>
 
 | Mac 录音与回填 | iPhone 键盘 |
 | :---: | :---: |
@@ -25,10 +25,12 @@
 
 - **Mac 单机** · 不用账号，拔掉网线也可以听写。
 - **个人私网** · Mac 为 iPhone 生成 8 位临时配对码，沿用固定证书的私人连接。
-- **家庭分享** · 家中常开的 Mac 或 GPU 主机可以邀请自己其他设备和好友，每人单独授权和撤销。
+- **家庭分享** · 常开的 Mac、Linux CPU 或 GPU 主机可以邀请自己的其他设备和好友，每人单独授权和撤销。
 - **企业使用** · 登录专用飞书应用，只允许设定的企业。通过自己控制的 HTTPS 网关访问内网模型，同事无需安装 Tailscale。
 
 成员在 Mac 菜单栏或 iPhone 主 App 打开「账号与连接」，选择「飞书登录」或「好友邀请」。管理员先按[部署说明](docs/ACCESS.md)配置域名、授权和转发。两种模式相互独立，代码仓库不提供公共听写服务。
+
+**[本地与远程部署指南](docs/DEPLOYMENT.md)** · Mac 单机和远程 CPU 主机都支持 **FunASR + Ollama**。默认使用轻量 sherpa-onnx，想用原生 FunASR 时将下方安装命令换成 `sh scripts/install_local.sh --funasr`。两种识别引擎都能独立运行。Ollama 可选择本地模型或关闭，配置后用 `sh scripts/install_local.sh --check` 检查。
 
 ## 先在 Mac 上用
 
@@ -72,7 +74,7 @@ Mac 一次最多 5 分钟。录音中弹窗出现时可以继续说，结束前�
 | 所在位置 | 处理方式 |
 | --- | --- |
 | Mac | 没配对或连接失败时在本机识别。完成的听写文字在本机用 AES-GCM 加密保留，密钥在钥匙串中。菜单栏「听写历史」可搜索、复制、删除。试音和取消不入库 |
-| 自建服务 | 可选的 Qwen3-ASR 和 Qwen3 文本整理。个人配对固定证书，成员入口使用系统信任的 HTTPS / WSS 和自管网关。服务不建录音库或听写历史 |
+| 自建服务 | CPU 方案使用 SenseVoiceSmall 和可选的同机 Ollama，GPU 方案使用 Qwen3-ASR 和 Qwen3。个人配对固定证书，成员入口使用系统信任的 HTTPS / WSS 和自管网关。服务不建录音库或听写历史 |
 | iPhone | 仅将当前任务通过共享钥匙串短时交接，返回文字加密，原键盘取走一次后移除。键盘扩展自身不录音、不联网 |
 | 目标应用 | 只检查输入控件属性和光标位置，不读取聊天正文。原生输入优先直接写入。部分聊天软件会使用临时粘贴并尝试恢复原剪贴板，期间新复制的内容优先。第三方剪贴板工具仍可能保留副本，聊天软件也可能同步草稿 |
 

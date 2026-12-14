@@ -187,13 +187,13 @@ async def session(ws, http, active=None, local=None):
         await asyncio.gather(*tasks, return_exceptions=True)
 
 
-def create_app(folder=BASE, warmup=False, members=None, local=None):
+def create_app(folder=BASE, warmup=False, members=None, local=None, local_ready=None):
     devices = members if members is not None else Devices(folder)
     busy = set()
     limit = asyncio.Semaphore(1 if local is not None else 3)
     app = web.Application(client_max_size=2048)
     headers = {"Cache-Control":"no-store"}
-    warmed = asyncio.Event()
+    warmed = local_ready if local_ready is not None else asyncio.Event()
     if warmup:
         async def lifespan(_):
             task = asyncio.create_task(preheat(warmed))
@@ -201,7 +201,7 @@ def create_app(folder=BASE, warmup=False, members=None, local=None):
             task.cancel()
             await asyncio.gather(task, return_exceptions=True)
         app.cleanup_ctx.append(lifespan)
-    else:
+    elif local_ready is None:
         warmed.set()
     def role(request):
         return devices.role(request.headers.get("Authorization",""))
@@ -210,7 +210,8 @@ def create_app(folder=BASE, warmup=False, members=None, local=None):
         if not role(request):
             raise web.HTTPUnauthorized()
         async with ClientSession(trust_env=False) as http:
-            return web.json_response({"ready":local is not None or (warmed.is_set() and await ready(http))},headers=headers)
+            available = warmed.is_set() and (local is not None or await ready(http))
+            return web.json_response({"ready":available},headers=headers)
 
     async def invite(request):
         if role(request) != "admin":

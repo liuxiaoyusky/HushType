@@ -1,6 +1,6 @@
 # 自建服务与 iPhone
 
-这页介绍个人配对。Mac 可独立离线使用。iPhone 通过个人配对使用私网 GPU 服务器，首次需要 Mac 生成配对码。不要把个人网关开放到公网。只有家用 Mac、需要邀请好友或使用企业飞书时，请看[飞书登录与家庭分享](ACCESS.md)。
+这页介绍个人配对。Mac 可独立离线使用。iPhone 通过个人配对使用私网 GPU 服务器，首次需要 Mac 生成配对码。不要把个人网关开放到公网。想用 [FunASR 和 Ollama 做本机或远程听写](DEPLOYMENT.md)，可以直接用 CPU。需要邀请好友或使用企业飞书时，请看[飞书登录与家庭分享](ACCESS.md)。
 
 ```text
 Mac / iPhone ── HTTPS 或 WSS ── 私网入口 ── SSH 转发 ── GPU 主机上的内部网关

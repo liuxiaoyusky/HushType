@@ -71,7 +71,7 @@ sh tests/check_mac.sh input
 
 ## Mac 本机识别
 
-先按 [README](../README.md) 安装本机模型。语音合成使用 macOS 的 Tingting、Sinji 和 Samantha。`say` 只朗读仓库内的虚构例句并将合成文件写入忽略目录。完整长句验收需要本机 Ollama 已加载可用的 `qwen3.5:9b`，模型冷启动或超时会使文字退回基础整理。
+先按[部署指南](DEPLOYMENT.md)安装本机模型。用 `sh scripts/install_local.sh --check` 确认当前识别引擎和 Ollama 状态。语音合成使用 macOS 的 Tingting、Sinji 和 Samantha。`say` 只朗读仓库内的虚构例句并将合成文件写入忽略目录。完整长句验收需要本机 Ollama 已加载可用的 `qwen3.5:9b`，模型冷启动或超时会使文字退回基础整理。
 
 ```sh
 python3 -B scripts/make_samples.py
@@ -81,6 +81,8 @@ python3 -B tests/smoke_offline.py
 ```
 
 `offline` 测试还模拟连接迟迟没有应答的回环服务器、44.1/48 kHz 输入转换和取消。`smoke_offline.py` 会检查合成短句、静音、长段落、重复和否定。两者都不打开麦克风。
+
+用两种识别引擎做对照时，先记录 `python3 -B -m processing.runtime` 的结果。只在测试账号安装和切换，分别重跑 `tests/smoke_offline.py` 和 `tests/smoke_home.py`，最后恢复原设置。单元测试 `test_speech_runtime.py` 用模拟响应检查远程模型别名、关闭整理、截断输出和取消后的进程隔离，无需下载模型。
 
 ## 可选的私网验证
 

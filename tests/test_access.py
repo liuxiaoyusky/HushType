@@ -251,7 +251,17 @@ class HomeTests(AioHTTPTestCase):
         self.member = store.accept(store.invite("owner"))
         self.headers = {"Authorization":"Bearer "+self.member["token"]}
         self.worker = AsyncMock(return_value="Home.")
-        return gateway.create_app(members=access.Reader(db), local=self.worker)
+        self.ready = asyncio.Event()
+        self.ready.set()
+        return gateway.create_app(members=access.Reader(db), local=self.worker, local_ready=self.ready)
+
+    async def test_reloading_worker_does_not_accept_another_recording(self):
+        self.ready.clear()
+        self.assertEqual((await self.client.get("/v1/status")).status,401)
+        r = await self.client.get("/v1/status",headers=self.headers)
+        self.assertFalse((await r.json())["ready"])
+        self.assertEqual((await self.client.get("/v1/dictate",headers=self.headers)).status,503)
+        self.worker.assert_not_called()
 
     async def test_home_uses_only_local_worker(self):
         with patch.object(gateway, "ready", AsyncMock(side_effect=AssertionError("no model network"))), \
