@@ -20,7 +20,7 @@ case "${1-}" in
     shift
     exec .build/HUDProbe "$@" ;;
   input)
-    xcrun swiftc -swift-version 5 -parse-as-library Mac/InputTarget.swift Mac/TemporaryPaste.swift tests/MacInputProbe.swift -o .build/InputProbe
+    xcrun swiftc -swift-version 5 -parse-as-library Mac/InputTarget.swift Mac/TemporaryPaste.swift Mac/RecordingHUD.swift tests/MacInputProbe.swift -o .build/InputProbe
     exec .build/InputProbe ;;
   paste)
     xcrun swiftc -swift-version 5 -parse-as-library Mac/TemporaryPaste.swift tests/MacTemporaryPasteProbe.swift -o .build/TempProbe

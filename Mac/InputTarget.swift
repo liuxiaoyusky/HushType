@@ -10,6 +10,14 @@ struct InputTarget {
         case secure
     }
 
+    enum Insertion {
+        case confirmed, sent, notInserted
+
+        // Some chat editors accept Paste but expose no caret. Don't offer
+        // a second copy immediately after dispatching a write to that editor.
+        var needsCopy: Bool { self == .notInserted }
+    }
+
     private let pid: pid_t
     private let application: AXUIElement
     private let window: AXUIElement?
@@ -167,17 +175,24 @@ struct InputTarget {
         return current.location == selection.location && current.length == selection.length
     }
 
-    func insert(_ text: String, pasteboard: NSPasteboard? = nil, allowTemporaryPaste: Bool = true) async -> Bool {
-        guard !text.isEmpty, !Task.isCancelled, canInsert() else { return false }
+    func insert(_ text: String, pasteboard: NSPasteboard? = nil, allowTemporaryPaste: Bool = true) async -> Insertion {
+        guard !text.isEmpty, !Task.isCancelled, canInsert() else { return .notInserted }
 
         if route == .direct {
             let result = AXUIElementSetAttributeValue(element, kAXSelectedTextAttribute as CFString, text as CFString)
             if result == .success { return await confirmInsertion(length: text.utf16.count) }
             // Only an explicit refusal is safe to retry. A timeout may have committed the text.
-            guard result == .attributeUnsupported || result == .notImplemented else { return false }
+            guard result == .attributeUnsupported || result == .notImplemented else { return .notInserted }
         }
-        if route != .keyboard {
-            guard allowTemporaryPaste else { return false }
+        // Send a multiline edit as one paste. Never translate a line break into Return.
+        let multiline = text.contains("\n")
+        if route == .keyboard && multiline {
+            let otherControls = CharacterSet.controlCharacters.union(.newlines).subtracting(CharacterSet(charactersIn: "\n"))
+            guard !text.hasPrefix("\n"), !text.hasSuffix("\n"),
+                  text.rangeOfCharacter(from: otherControls) == nil else { return .notInserted }
+        }
+        if route != .keyboard || multiline {
+            guard allowTemporaryPaste else { return .notInserted }
             return await paste(text, board: pasteboard ?? .general)
         }
 
@@ -187,7 +202,7 @@ struct InputTarget {
               CGPreflightPostEventAccess(), let source = CGEventSource(stateID: .combinedSessionState),
               let down = CGEvent(keyboardEventSource: source, virtualKey: 0, keyDown: true),
               let up = CGEvent(keyboardEventSource: source, virtualKey: 0, keyDown: false)
-        else { return false }
+        else { return .notInserted }
         let units = Array(text.utf16)
         for event in [down, up] {
             event.flags = []
@@ -195,36 +210,45 @@ struct InputTarget {
                 event.keyboardSetUnicodeString(stringLength: units.count, unicodeString: $0.baseAddress)
             }
         }
-        guard !Task.isCancelled, canInsert() else { return false }
+        guard !Task.isCancelled, canInsert() else { return .notInserted }
         down.postToPid(pid)
         up.postToPid(pid)
         return await confirmInsertion(length: units.count)
     }
 
-    private func paste(_ text: String, board: NSPasteboard) async -> Bool {
+    private func paste(_ text: String, board: NSPasteboard) async -> Insertion {
         guard CGPreflightPostEventAccess(), let source = CGEventSource(stateID: .privateState),
               let down = CGEvent(keyboardEventSource: source, virtualKey: CGKeyCode(kVK_ANSI_V), keyDown: true),
               let up = CGEvent(keyboardEventSource: source, virtualKey: CGKeyCode(kVK_ANSI_V), keyDown: false),
-              let lease = TemporaryPaste(text, board: board) else { return false }
+              let lease = TemporaryPaste(text, board: board) else { return .notInserted }
         defer { lease.restore() }
         down.flags = .maskCommand
         up.flags = .maskCommand
-        guard !Task.isCancelled, canInsert(), lease.ownsClipboard else { return false }
+        guard !Task.isCancelled, canInsert(), lease.ownsClipboard else { return .notInserted }
         down.postToPid(pid)
         up.postToPid(pid)
-        return await confirmInsertion(length: text.utf16.count)
+        return await confirmInsertion(length: text.utf16.count, paste: lease)
     }
 
-    private func confirmInsertion(length: Int) async -> Bool {
+    private func confirmInsertion(length: Int, paste: TemporaryPaste? = nil) async -> Insertion {
         // Check only the caret offset. Never read the surrounding draft or
         // retry an ambiguous write, which could insert the same text twice.
-        for _ in 0..<10 {
-            do { try await Task.sleep(for: .milliseconds(35)) } catch { return false }
-            guard !IsSecureEventInputEnabled(), stillFocused() else { return false }
-            if let selection, let range = Self.selectedRange(in: element),
-               range.length == 0, range.location == selection.location + length { return true }
+        var unchanged = false
+        // Some hosts fetch Paste asynchronously. Keep the temporary item for
+        // up to ~770 ms, returning early on confirmation or a newer copy.
+        let checks = paste == nil ? 10 : 22
+        for _ in 0..<checks {
+            do { try await Task.sleep(for: .milliseconds(35)) } catch { return .sent }
+            guard !IsSecureEventInputEnabled(), stillFocused() else { return .sent }
+            if let paste, !paste.ownsClipboard { return .sent }
+            guard let selection, let range = Self.selectedRange(in: element) else {
+                unchanged = false
+                continue
+            }
+            if range.length == 0, range.location == selection.location + length { return .confirmed }
+            unchanged = range.location == selection.location && range.length == selection.length
         }
-        return false
+        return unchanged ? .notInserted : .sent
     }
 
     private static func focusedElement(in application: AXUIElement) -> AXUIElement? {
@@ -246,7 +270,7 @@ struct InputTarget {
         else { return nil }
         var range = CFRange()
         guard AXValueGetValue((value as! AXValue), .cfRange, &range),
-              range.location >= 0,
+              range.location >= 0, range.location != NSNotFound,
               range.length >= 0
         else { return nil }
         return range

@@ -4,7 +4,7 @@ import SwiftUI
 @MainActor
 final class RecordingHUD {
     enum Mode {
-        case recording, processing, success, issue, result
+        case recording, processing, issue, result
     }
 
     struct Content {
@@ -13,15 +13,8 @@ final class RecordingHUD {
         var result: String = ""
         var draft: String = ""
 
-        var hasResult: Bool { !result.isEmpty && (mode == .success || mode == .result) }
+        var hasResult: Bool { mode == .result && !result.isEmpty }
         var hasDraft: Bool { mode == .recording && !draft.isEmpty }
-
-        static func completed(_ text: String, inserted: Bool, preview: Bool = false, attempted: Bool = true) -> Content {
-            Content(mode: inserted ? .success : .result,
-                    status: inserted ? "已填入" : (preview ? "试音结果" :
-                                (attempted ? "请检查输入框，未确认填入" : "听写完成，点复制即可使用")),
-                    result: text)
-        }
     }
 
     final class Presentation: ObservableObject {
@@ -37,6 +30,7 @@ final class RecordingHUD {
     private let reveal: () -> Void
     private lazy var panel = makePanel()
     private var anchorScreen: NSScreen?
+    private var dismissal: Task<Void, Never>?
 
     init(finish: @escaping () -> Void, cancel: @escaping () -> Void, reveal: @escaping () -> Void) {
         self.finish = finish
@@ -44,7 +38,13 @@ final class RecordingHUD {
         self.reveal = reveal
     }
 
+    func complete(_ text: String, needsCopy: Bool, status: String = "请检查输入框，未确认填入") {
+        guard needsCopy else { hide(); return }
+        show(.init(mode: .result, status: status, result: text))
+    }
+
     func show(_ content: Content) {
+        dismissal?.cancel()
         if content.mode == .recording && (self.content.mode != .recording || !panel.isVisible) {
             presentation.started = Date()
             presentation.levels = Array(repeating: 0, count: 9)
@@ -58,10 +58,10 @@ final class RecordingHUD {
         let width: CGFloat = min(content.hasResult || content.hasDraft ? 422 : 342, frame.width - 24)
         let height: CGFloat
         switch content.mode {
-        case .success, .result:
+        case .result:
             let lines = content.result.split(separator: "\n", omittingEmptySubsequences: false)
                 .reduce(0) { $0 + max(1, ($1.utf16.count + 21) / 22) }
-            height = 100 + 23 * CGFloat(min(lines, content.mode == .success ? 2 : 5))
+            height = 100 + 23 * CGFloat(min(lines, 5))
         case .issue: height = 76
         case .recording where content.hasDraft: height = 109
         default: height = 68
@@ -69,6 +69,21 @@ final class RecordingHUD {
         let windowFrame = NSRect(x: frame.midX - width / 2, y: frame.minY + 26, width: width, height: height)
         if panel.frame != windowFrame { panel.setFrame(windowFrame, display: true) }
         if !panel.isVisible { panel.orderFrontRegardless() }
+        let result = content.hasResult
+        if result || content.mode == .issue {
+            dismissal = Task { [weak self] in
+                do {
+                    try await Task.sleep(for: .seconds(result ? 5 : 8))
+                    if result {
+                        self?.panel.orderOut(nil)
+                        self?.anchorScreen = nil
+                        // The menu can reopen this result for one minute in total.
+                        try await Task.sleep(for: .seconds(55))
+                    }
+                    self?.hide()
+                } catch { return }
+            }
+        }
     }
 
     func meter(_ data: Data) {
@@ -81,10 +96,12 @@ final class RecordingHUD {
         presentation.levels = Array(presentation.levels.dropFirst()) + [amplitude]
     }
 
-    func hide(keepResult: Bool = false) {
+    func hide() {
+        dismissal?.cancel()
+        dismissal = nil
         panel.orderOut(nil)
         anchorScreen = nil
-        if !keepResult { presentation.content = Content(mode: .recording, status: "") }
+        presentation.content = Content(mode: .recording, status: "")
     }
 
     private func makePanel() -> NSPanel {
@@ -118,22 +135,25 @@ private final class HUDHostingView<Content: View>: NSHostingView<Content> {
 
 struct CopyResultButton: View {
     let text: String
+    var didCopy: (() -> Void)? = nil
     @State private var copied = false
 
     // Manual only. Mark as sensitive for cooperating clipboard managers
     // and exclude this copy from Universal Clipboard.
-    static func write(_ text: String, to board: NSPasteboard) -> Bool {
+    static func write(_ text: String, to board: NSPasteboard, didCopy: (() -> Void)? = nil) -> Bool {
         let item = NSPasteboardItem()
         guard item.setString(text, forType: .string) else { return false }
         item.setData(Data(), forType: .init("org.nspasteboard.ConcealedType"))
         item.setData(Data(), forType: .init("org.nspasteboard.TransientType"))
         board.prepareForNewContents(with: .currentHostOnly)
-        return board.writeObjects([item])
+        guard board.writeObjects([item]) else { return false }
+        didCopy?()
+        return true
     }
 
     var body: some View {
         Button {
-            copied = Self.write(text, to: .general)
+            copied = Self.write(text, to: .general, didCopy: didCopy)
         } label: {
             Label(copied ? "已复制" : "复制", systemImage: copied ? "checkmark" : "doc.on.doc")
                 .font(.system(size: 13, weight: .medium))
@@ -237,7 +257,7 @@ private struct HUDView: View {
     private var resultCard: some View {
         VStack(alignment: .leading, spacing: 6) {
             HStack(spacing: 7) {
-                Image(systemName: hud.content.mode == .success ? "checkmark.circle.fill" : "text.alignleft")
+                Image(systemName: "text.alignleft")
                     .foregroundStyle(mint)
                 Text(hud.content.status).font(.system(size: 13, weight: .medium)).foregroundStyle(.white.opacity(0.8))
                 Spacer()
@@ -247,7 +267,7 @@ private struct HUDView: View {
                 Text(hud.content.result)
                     .font(.system(size: 16, weight: .medium))
                     .lineSpacing(3)
-                    .lineLimit(hud.content.mode == .success ? 2 : 5)
+                    .lineLimit(5)
                     .multilineTextAlignment(.leading)
                     .frame(maxWidth: .infinity, alignment: .leading)
                     .contentShape(Rectangle())
@@ -258,7 +278,7 @@ private struct HUDView: View {
             HStack(spacing: 16) {
                 Spacer()
                 Button("展开全文", action: reveal).buttonStyle(.plain).font(.system(size: 13, weight: .medium))
-                CopyResultButton(text: hud.content.result)
+                CopyResultButton(text: hud.content.result, didCopy: cancel)
             }
         }
         .padding(.horizontal, 17)

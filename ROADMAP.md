@@ -14,7 +14,7 @@
 | --- | --- | --- |
 | [有转写却没填到光标处](https://shandianshuo.featurebase.app/p/yi-jing-shi-bie-wen-ben-bu-xian-shi) | 原生控件直接写入，网页编辑器定向输入，部分聊天软件临时粘贴。未确认时保留结果 | 在微信、飞书、Paseo、浏览器和原生编辑器逐一验证空框、替换选区、长句和中文输入法。每次恰好写入一份，界面与应用草稿一致 |
 | [换回输入框后补填上一句](https://shandianshuo.featurebase.app/p/zhi-chi-zi-ding-yi-kuai-jie-jianjiang-zui-jin) | 可按 ⌃⌥V 或从菜单栏把上一句补入当前光标。取消、删除、切换账号和休眠后旧句失效 | 验证更多聊天编辑器的空框、选区和输入法组合状态 |
-| [听写覆盖了自己的剪贴板](https://shandianshuo.featurebase.app/p/yong-liao-shan-dian-shuoshuo-de-nei-rong-jiu-hui) | 临时粘贴后尝试恢复原有多项和多种格式，用户新复制的内容优先。可在设置中禁用自动临时粘贴 | 对延迟取件、图片和文件逐项测试。无法完整恢复时保留结果卡 |
+| [听写覆盖了自己的剪贴板](https://shandianshuo.featurebase.app/p/yong-liao-shan-dian-shuoshuo-de-nei-rong-jiu-hui) | 临时粘贴后尝试恢复原有多项和多种格式，用户新复制的内容优先。隔离测试覆盖延迟取件、PNG 图片、文件链接和无法还原的文件承诺 | 用测试账号验证真实编辑器高负载下的延迟。粘贴受限时可在设置中关闭自动临时粘贴 |
 | [开头容易丢字](https://shandianshuo.featurebase.app/p/060-macban-ben-you-ming-xian-chi-shou-zi-wen) | 启动和录音都有状态提示 | 分开测按键到收音、停止到出字、出字到填入。冷启动、切耳机和网络重连时也要检查第一个词 |
 
 ## 接着做 · 说的时候也有反馈
