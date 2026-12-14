@@ -67,6 +67,15 @@ class GatewayTests(AioHTTPTestCase):
             await ws.close()
         self.assertEqual(before,list(self.root.iterdir()))
 
+    async def test_list_is_one_final_result(self):
+        raw = "第一，整理合同。第二，确认预算。"
+        with patch.object(engine,"recognize",AsyncMock(return_value=(raw,"zh"))):
+            ws = await self.connect()
+            await ws.send_bytes(b"\x01\x02"*800)
+            await ws.send_json({"type":"finish"})
+            self.assertEqual(await ws.receive_json(),{"type":"final","text":"1. 整理合同。\n2. 确认预算。"})
+            self.assertEqual((await ws.receive()).type,WSMsgType.CLOSE)
+
     async def test_cancel(self):
         with patch.object(engine,"recognize",AsyncMock()) as mock:
             ws = await self.connect()

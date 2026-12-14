@@ -6,7 +6,8 @@ import io
 import re
 import struct
 import wave
-from processing.guard import REVIEW, comparison, editor_input, evaluate, finalize, needs_edit, prompt, text_blocks
+from processing.guard import REVIEW, comparison, concise_prompt, editor_input, evaluate, finalize, needs_edit, prompt
+from processing.outline import plan, render
 
 RATE = 16000
 BPS = 2 * RATE
@@ -84,14 +85,22 @@ async def recognize(http, pcm, timeout=24):
 
 async def tidy(http, raw, lang):
     baseline = finalize(raw, "", lang)
-    if not needs_edit(baseline):
+    if not needs_edit(baseline, raw):
         return baseline
     try:
-        candidate = await chat(http, "editor", [
-            {"role":"system", "content":prompt(baseline, lang)},
-            {"role":"user", "content":editor_input(baseline)}
-        ], min(1200, 3*len(baseline)+32), 8)
+        payload = editor_input(baseline)
+        async def draft(system, timeout):
+            return await chat(http, "editor", [
+                {"role":"system", "content":system},
+                {"role":"user", "content":payload}
+            ], min(1200, 3*len(baseline)+32), timeout)
+        candidate = await draft(prompt(baseline, lang), 8)
         text, review = evaluate(baseline, candidate, lang)
+        # Never feed a rejected draft back to the model or retry a semantic veto.
+        if text == baseline and isinstance(candidate, str) and candidate.strip() not in ("", baseline):
+            fallback = concise_prompt(baseline, lang)
+            if fallback:
+                text, review = evaluate(baseline, await draft(fallback, 3), lang)
         if not review:
             return text
         answer = await chat(http, "editor", [
@@ -107,15 +116,6 @@ async def tidy(http, raw, lang):
 
 async def assemble(http, tasks):
     parts = await asyncio.gather(*tasks)
-    blocks = text_blocks(parts)
-    return join_text(await asyncio.gather(*(tidy(http, block, lang) for block, lang in blocks)))
-
-def join_text(parts):
-    text = ""
-    for part in parts:
-        if not part:
-            continue
-        if text and re.search(r"[a-zA-Z0-9.!?]$",text) and part[0].isascii():
-            text += " "
-        text += part
-    return text
+    heading, blocks = plan(parts)
+    edited = await asyncio.gather(*(tidy(http, block, lang) for block, lang in blocks))
+    return render(heading, edited)

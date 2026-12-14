@@ -54,10 +54,11 @@ class EditingTests(unittest.IsolatedAsyncioTestCase):
     async def test_english_and_mixed_words(self):
         raw = "I think, I think the demo is ready, but we still need Alice to check it. Please do not send it today."
         edit = "I think the demo is ready, but we still need Alice to check it. Please do not send it today."
-        for candidate, expected in [(edit, edit), (edit.replace("Alice", "Bob"), raw),
-                                    (edit.replace("not ", ""), raw), (edit.replace("today","tomorrow"),raw)]:
+        # A bad suggestion must not bring back the stutter removed before inference.
+        for candidate in [edit, edit.replace("Alice", "Bob"), edit.replace("not ", ""), edit.replace("today","tomorrow")]:
             with patch.object(engine, "chat", AsyncMock(side_effect=[candidate, "OK"])):
-                self.assertEqual(await engine.tidy(None, raw,"en"), expected)
+                self.assertEqual(await engine.tidy(None, raw,"en"), edit)
+                self.assertEqual(guard.evaluate(edit,candidate,"en"), (edit, False))
 
     async def test_completion_status_praise_and_each_negative_are_protected(self):
         for raw, original, replacement in [
@@ -69,7 +70,7 @@ class EditingTests(unittest.IsolatedAsyncioTestCase):
             with self.subTest(raw=raw), patch.object(engine,"chat",AsyncMock(side_effect=[raw.replace(original, replacement), "OK"])) as llm:
                 self.assertEqual(await engine.tidy(None,raw,"auto"), raw)
                 self.assertEqual(llm.await_count, 1)
-        self.assertIn("未做完", json.loads(guard.editor_input("份報告未做完。"))["不要遗漏的原话片段"])
+        self.assertIn("未做完", json.loads(guard.editor_input("份報告未做完。"))["保留"])
 
     async def test_spoken_list_labels_can_be_cleaned_without_losing_ordinals(self):
         raw = "第一，第一的话呢就是，登录这个问题已经解决了，然后呢，然后第二个就是，那个，导出还是有问题，要明天才能修好。"

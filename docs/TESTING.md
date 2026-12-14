@@ -26,6 +26,14 @@ PYTHONPATH=. .build/test/bin/python -B tests/smoke_access.py --passthrough
 
 单元测试覆盖了错误企业、无身份、过期和重复回调、错误的 PKCE 验证串、邀请并发兑换、账号隔离、同账号重复连接、双账号并发、推理中撤销和慢预览。按下文生成合成样本并配置本机模型后，再运行 `PYTHONPATH=. .build/test/bin/python -B tests/smoke_home.py` 验证家庭 CPU 听写。在有真实模型且能解析 `asr` 和 `editor` 的隔离容器内，可用 `PYTHONPATH=.:vendor python3 -B tests/smoke_member_models.py` 验证成员登录、预览、最终稿和取消。只挂载测试代码、OpenCC 和合成样本，不需要用户凭据。
 
+## 跨句改口和列表
+
+在项目根目录分别运行 `.build/test/bin/python -B -m unittest discover -s tests -p 'test_repairs.py'` 和 `.build/test/bin/python -B -m unittest discover -s tests -p 'test_outline.py'`。测试使用合成句和模拟模型，分别检查服务端与 Mac 备用路径。
+
+- 明确改口后检查整段的决定、收件人、理由、时间、金额和条件。两项都不行、引用他人的话、尚未决定的备选项各自保留。
+- 断在小数点、千分位、日期或时间分隔符时检查拼接。把同一句拆成不同的识别片段，再核对整理结果。
+- 明确列举的多件事应按原顺序编号，作为一次最终结果返回。理由、时间备选和型号编号保留在所属事项里。用 `test_gateway.py` 复验整份列表只有一条最终消息。
+
 ## 编译模板
 
 这些命令不安装应用。模板使用保留域名，不带任何服务证书。已生成个人配置时请将 `xcodegen generate` 换成 `xcodegen generate --spec project.local.yml`，避免本地工程恢复为模板。
