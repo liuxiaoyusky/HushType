@@ -1,5 +1,6 @@
 import CryptoKit
 import UIKit
+import notify
 
 final class KeyboardViewController: UIInputViewController {
     private struct Anchor {
@@ -7,6 +8,7 @@ final class KeyboardViewController: UIInputViewController {
         var document: UUID
         let recipient: Curve25519.KeyAgreement.PrivateKey
         var leftForApp = false
+        var handoff = KeyboardHandoff(now: ProcessInfo.processInfo.systemUptime)
         var returnCandidate: UUID?
         var recordingController: ObjectIdentifier?
         var deliveryController: ObjectIdentifier?
@@ -21,8 +23,14 @@ final class KeyboardViewController: UIInputViewController {
         var canCancel = false
         var retry = false
         var confirmHere = false
+        var openApp = false
 
         static let ready = Presentation(title: "点击说话", canPress: true)
+        static let connecting = Presentation(title: "正在接通", buttonIcon: "ellipsis", canCancel: true)
+        static let manual = Presentation(
+            title: "还没接通", hint: "也可从主屏幕打开轻声，再返回这里",
+            buttonIcon: "arrow.up.forward.app", canPress: true, canCancel: true, openApp: true
+        )
         static let checking = Presentation(title: "正在连接轻声", buttonIcon: "ellipsis")
         static let unavailable = Presentation(
             title: "暂未取得完全访问", hint: "已开启？点按钮重试，或切走再切回轻声。",
@@ -37,7 +45,9 @@ final class KeyboardViewController: UIInputViewController {
     // Keep the key and destination in this keyboard process only, even if UIKit recreates its view.
     private static var anchor: Anchor?
     private var bridge: PhoneBridge?
-    private var timer: Timer?
+    private var poll: Task<Void, Never>?
+    private var returning: KeyboardReturn?
+    private var uptime: TimeInterval { ProcessInfo.processInfo.systemUptime }
     private var active = false
     private var presentation: Presentation?
     private var feedback: (String, Date)?
@@ -48,25 +58,30 @@ final class KeyboardViewController: UIInputViewController {
 
     override func viewDidLoad() {
         super.viewDidLoad()
-        inputView?.allowsSelfSizing = true
+        // Pin the panel so UIKit measures the keyboard again after each app switch.
+        keyboardHeight = view.heightAnchor.constraint(equalToConstant: 272)
+        keyboardHeight.priority = .defaultHigh
+        keyboardHeight.isActive = true
         hasDictationKey = true
-        panel.frame = view.bounds
-        panel.autoresizingMask = [.flexibleWidth, .flexibleHeight]
+        panel.translatesAutoresizingMaskIntoConstraints = false
         view.addSubview(panel)
+        NSLayoutConstraint.activate([
+            panel.topAnchor.constraint(equalTo: view.topAnchor),
+            panel.bottomAnchor.constraint(equalTo: view.bottomAnchor),
+            panel.leadingAnchor.constraint(equalTo: view.leadingAnchor),
+            panel.trailingAnchor.constraint(equalTo: view.trailingAnchor)
+        ])
         panel.microphone.addTarget(self, action: #selector(microphonePressed), for: .touchUpInside)
         panel.cancel.addTarget(self, action: #selector(cancelPressed), for: .touchUpInside)
         panel.backspace.addTarget(self, action: #selector(eraseKey), for: .touchUpInside)
         panel.globe.addTarget(self, action: #selector(handleInputModeList(from:with:)), for: .allTouchEvents)
-        keyboardHeight = view.heightAnchor.constraint(equalToConstant: 272)
-        keyboardHeight.priority = UILayoutPriority(999)
-        keyboardHeight.isActive = true
         render(.checking)
     }
 
     override func viewWillLayoutSubviews() {
         super.viewWillLayoutSubviews()
-        panel.globe.isHidden = !needsInputModeSwitchKey
         keyboardHeight.constant = traitCollection.verticalSizeClass == .compact ? 195 : 272
+        panel.globe.isHidden = !needsInputModeSwitchKey
     }
 
     override func viewDidAppear(_ animated: Bool) {
@@ -75,21 +90,30 @@ final class KeyboardViewController: UIInputViewController {
         active = true
         // UIKit can first attach the extension before publishing its permission.
         checkUntil = Date().addingTimeInterval(0.6)
+        returning = Self.anchor?.leftForApp == true ? KeyboardReturn(now: uptime) : nil
         panel.showVoice()
-        bridge = hasFullAccess ? try? PhoneBridge() : nil
+        if hasFullAccess && bridge == nil { bridge = try? PhoneBridge() }
         refresh()
-        let poll = Timer(timeInterval: 0.2, repeats: true) { [weak self] _ in
-            Task { @MainActor [weak self] in self?.refresh() }
+        poll?.cancel()
+        poll = Task { @MainActor [weak self] in
+            while let delay = self?.pollDelay {
+                do { try await Task.sleep(for: delay) } catch { return }
+                self?.refresh()
+            }
         }
-        timer?.invalidate()
-        timer = poll
-        RunLoop.main.add(poll, forMode: .common)
+    }
+
+    private var pollDelay: Duration {
+        if attaching || presentation == .connecting { return .milliseconds(40) }
+        if Self.anchor?.deliveryController != nil { return .milliseconds(80) }
+        return .milliseconds(200)
     }
 
     override func viewWillDisappear(_ animated: Bool) {
         active = false
-        timer?.invalidate()
-        timer = nil
+        poll?.cancel()
+        poll = nil
+        returning = nil
         if Self.anchor?.recordingController == ObjectIdentifier(self) {
             discardAnchor()
         } else if Self.anchor?.recordingController == nil {
@@ -117,11 +141,13 @@ final class KeyboardViewController: UIInputViewController {
     // On return, UIKit replays the selection as it attaches a new document proxy.
     // Keep the finish button inactive until that initial synchronization settles.
     private var attaching: Bool {
-        Self.anchor?.leftForApp == true && Self.anchor?.recordingController == nil && Date() < checkUntil
+        Self.anchor?.leftForApp == true && Self.anchor?.recordingController == nil &&
+            returning?.isPending(at: uptime) == true
     }
 
     private func inputChanged() {
-        guard active, !attaching, Self.anchor != nil else { return }
+        guard active, Self.anchor != nil else { return }
+        if attaching { returning?.changed(at: uptime); return }
         discardAnchor()
         show("输入位置已变化，本次听写已取消。")
     }
@@ -135,10 +161,10 @@ final class KeyboardViewController: UIInputViewController {
         show("已切换输入框，本次听写已取消。")
     }
 
-    private func refresh() {
+    private func refresh(retryOpen: Bool = false) {
         guard active, view.window != nil else { return }
         guard hasFullAccess else {
-            if bridge == nil && Date() < checkUntil {
+            if Date() < checkUntil {
                 render(.checking)
                 return
             }
@@ -159,7 +185,7 @@ final class KeyboardViewController: UIInputViewController {
             return
         }
         if attaching {
-            render(Presentation(title: "正在连接输入框", buttonIcon: "ellipsis", canCancel: true))
+            render(.connecting)
             return
         }
         do {
@@ -181,12 +207,10 @@ final class KeyboardViewController: UIInputViewController {
             }
             switch exchange.phase {
             case .requested:
-                render(Presentation(
-                    title: "打开轻声 App",
-                    hint: "打开后再回到这个输入框",
-                    buttonIcon: "arrow.up.forward.app",
-                    canCancel: true
-                ))
+                let action = anchor.handoff.next(at: uptime, returned: anchor.leftForApp, retry: retryOpen)
+                Self.anchor = anchor
+                render(action == .manual ? .manual : .connecting)
+                if action == .open { openHost(for: anchor) }
             case .starting:
                 render(Presentation(
                     title: "正在准备录音",
@@ -194,7 +218,7 @@ final class KeyboardViewController: UIInputViewController {
                     canCancel: true
                 ))
             case .awaitingReturn:
-                guard anchor.leftForApp else { return }
+                guard anchor.leftForApp else { render(.connecting); return }
                 guard try bridge.transition(
                     anchor.request, from: .awaitingReturn, to: .recording, lifetime: PhoneBridge.recordingWindow
                 ) else { return }
@@ -243,6 +267,21 @@ final class KeyboardViewController: UIInputViewController {
         }
     }
 
+    private func openHost(for anchor: Anchor) {
+        // Only the fixed app link leaves the keyboard. The request stays in the bridge.
+        guard let scene = view.window?.windowScene, let url = URL(string: "hushtype://record") else {
+            Self.anchor?.handoff.refused()
+            render(.manual)
+            return
+        }
+        let id = anchor.request, attempt = anchor.handoff
+        scene.open(url, options: nil) { [weak self] accepted in
+            guard !accepted, Self.anchor?.request == id, Self.anchor?.handoff == attempt else { return }
+            Self.anchor?.handoff.refused()
+            self?.refresh()
+        }
+    }
+
     @objc private func microphonePressed() {
         guard active, view.window != nil else { return }
         if presentation?.retry == true {
@@ -256,6 +295,11 @@ final class KeyboardViewController: UIInputViewController {
             return
         }
         if var anchor = Self.anchor {
+            if presentation?.openApp == true {
+                refresh(retryOpen: true)
+                return
+            }
+            guard presentation?.isRecording == true else { return }
             guard (anchor.returnCandidate ?? anchor.document) == textDocumentProxy.documentIdentifier else {
                 rejectDifferentDocument()
                 return
@@ -275,6 +319,7 @@ final class KeyboardViewController: UIInputViewController {
                 }
                 anchor.deliveryController = ObjectIdentifier(self)
                 Self.anchor = anchor
+                notify_post(PhoneBridge.wakeName(anchor.request))
             } catch {
                 discardAnchor()
                 show("无法完成听写，请再试一次。")
@@ -309,11 +354,12 @@ final class KeyboardViewController: UIInputViewController {
         if let anchor = Self.anchor {
             Self.anchor = nil
             try? bridge?.discard(anchor.request)
+            notify_post(PhoneBridge.wakeName(anchor.request))
         }
     }
 
     private func show(_ message: String, title: String = "轻声听写") {
-        feedback = (message, Date().addingTimeInterval(6))
+        feedback = (message, Date().addingTimeInterval(message.isEmpty ? 1 : 6))
         render(Presentation(title: title, hint: message, canPress: true))
     }
 
@@ -346,8 +392,9 @@ final class KeyboardViewController: UIInputViewController {
         panel.detail.text = next.hint
         panel.setCancellable(next.canCancel)
         let button = panel.microphone
-        let symbol = UIImage.SymbolConfiguration(pointSize: next.confirmHere ? 16 : 26, weight: .semibold)
-        button.setTitle(next.confirmHere ? "  填入这里" : nil, for: .normal)
+        let caption = next.confirmHere ? "  填入这里" : next.openApp ? "  打开轻声" : nil
+        let symbol = UIImage.SymbolConfiguration(pointSize: caption == nil ? 26 : 16, weight: .semibold)
+        button.setTitle(caption, for: .normal)
         button.titleLabel?.font = .systemFont(ofSize: 17, weight: .semibold)
         button.setImage(UIImage(systemName: next.buttonIcon, withConfiguration: symbol), for: .normal)
         button.tintColor = next.canPress ? .systemBackground : .label
@@ -356,6 +403,7 @@ final class KeyboardViewController: UIInputViewController {
         button.accessibilityLabel = next.retry ? "重新检查" : next.isRecording ? "完成听写" :
             (next.canPress ? "开始听写" : next.title)
         if next.confirmHere { button.accessibilityLabel = "完成并填入这里" }
+        if next.openApp { button.accessibilityLabel = "打开轻声" }
         button.accessibilityHint = next.isRecording ? "关闭麦克风并把文字填入当前输入框" : nil
     }
 }

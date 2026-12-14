@@ -3,6 +3,56 @@ import XCTest
 @testable import HushPhone
 
 final class BridgeTests: XCTestCase {
+    #if targetEnvironment(simulator)
+    @MainActor func testOpeningTheAppWithoutAKeyboardRequestDoesNotRecord() throws {
+        let bridge = try PhoneBridge()
+        guard try bridge.current() == nil else { throw XCTSkip("An exchange is already active") }
+        let host = PhoneDictation()
+        host.sceneChanged(.active)
+        defer { host.sceneChanged(.background) }
+        host.receiveRecordingURL(try XCTUnwrap(URL(string: "hushtype://record")))
+        XCTAssertEqual(host.stage, .idle)
+        XCTAssertFalse(host.keyboardJob)
+        XCTAssertNil(try bridge.current())
+    }
+    #endif
+
+    func testHostGetsFirstChanceAndOpenIsNotRepeated() {
+        var handoff = KeyboardHandoff(now: 10)
+        XCTAssertEqual(handoff.next(at: 10.05, returned: false), .waiting)
+        XCTAssertEqual(handoff.next(at: 10.30, returned: false), .open)
+        XCTAssertEqual(handoff.next(at: 10.45, returned: false), .waiting)
+        XCTAssertEqual(handoff.next(at: 12, returned: false), .manual)
+        XCTAssertEqual(handoff.next(at: 15, returned: false), .manual)
+        XCTAssertEqual(handoff.next(at: 16, returned: false, retry: true), .open)
+        XCTAssertEqual(handoff.next(at: 16.1, returned: false), .waiting)
+    }
+
+    func testKeyboardReentryOrRejectionNeverRelaunchesAutomatically() {
+        var returned = KeyboardHandoff(now: 30)
+        XCTAssertEqual(returned.next(at: 30.4, returned: true), .manual)
+        XCTAssertEqual(returned.next(at: 30.5, returned: false), .manual)
+        var rejected = KeyboardHandoff(now: 30)
+        XCTAssertEqual(rejected.next(at: 30.4, returned: false), .open)
+        rejected.refused()
+        XCTAssertEqual(rejected.next(at: 30.45, returned: false), .manual)
+        var stale = KeyboardHandoff(now: 30)
+        XCTAssertEqual(stale.next(at: 34, returned: false), .manual)
+    }
+
+    func testReturnWaitsOnlyForTheInitialSelectionReplay() {
+        var settling = KeyboardReturn(now: 10)
+        XCTAssertTrue(settling.isPending(at: 10.05))
+        settling.changed(at: 10.07)
+        XCTAssertTrue(settling.isPending(at: 10.13))
+        XCTAssertFalse(settling.isPending(at: 10.21))
+        settling.changed(at: 10.30)
+        XCTAssertFalse(settling.isPending(at: 10.31))
+        var noisy = KeyboardReturn(now: 10)
+        for n in 1...11 { noisy.changed(at: 10 + Double(n) * 0.05) }
+        XCTAssertFalse(noisy.isPending(at: 10.61))
+    }
+
     private func advanceToProcessing(_ id: UUID, on bridge: PhoneBridge) throws {
         XCTAssertTrue(try bridge.transition(id, from: .requested, to: .starting, lifetime: 10))
         XCTAssertTrue(try bridge.transition(id, from: .starting, to: .recording, lifetime: 10))

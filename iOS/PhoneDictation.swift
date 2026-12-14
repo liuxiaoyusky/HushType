@@ -2,6 +2,7 @@ import AVFAudio
 import Network
 import SwiftUI
 import UIKit
+import notify
 
 extension AVAudioSession {
     func beginDictationInput() async throws {
@@ -41,6 +42,8 @@ final class PhoneDictation: ObservableObject {
     @Published private(set) var notice: String?
     @Published private(set) var previewResult: String?
 
+    var shouldReturnToKeyboard: Bool { job?.needsReturn == true }
+
     private var job: Job?
     private var bridge: PhoneBridge?
     private var session: DictationSession?
@@ -49,6 +52,7 @@ final class PhoneDictation: ObservableObject {
     private var foreground = false
     private var deadline = Date.distantFuture
     private var timer: Timer?
+    private var wakeToken: Int32 = NOTIFY_TOKEN_INVALID
     private var work: Task<Void, Never>?
     private var audioTransition: Task<Void, Never>?
     private var backgroundTask = UIBackgroundTaskIdentifier.invalid
@@ -67,6 +71,7 @@ final class PhoneDictation: ObservableObject {
     deinit {
         monitor.cancel()
         timer?.invalidate()
+        if wakeToken != NOTIFY_TOKEN_INVALID { notify_cancel(wakeToken) }
     }
 
     func sceneChanged(_ scene: ScenePhase) {
@@ -101,9 +106,10 @@ final class PhoneDictation: ObservableObject {
     }
 
     func receiveRecordingURL(_ url: URL) {
-        guard url.scheme == "hushtype", url.host == "record" else { return }
-        startTimer()
-        tick()
+        guard url.absoluteString == "hushtype://record", foreground else { return }
+        // Cold launches are picked up by sceneChanged(.active). A URL by itself
+        // never creates a job or starts a microphone.
+        tick(openedFromKeyboard: true)
     }
 
     func tryMicrophone() {
@@ -161,7 +167,7 @@ final class PhoneDictation: ObservableObject {
         timer = nil
     }
 
-    private func tick(resuming: Bool = false) {
+    private func tick(resuming: Bool = false, openedFromKeyboard: Bool = false) {
         if bridge == nil { bridge = try? PhoneBridge() }
         let exchange: PhoneBridge.Exchange?
         do {
@@ -205,11 +211,21 @@ final class PhoneDictation: ObservableObject {
         guard (try? bridge?.transition(
             exchange.id, from: .requested, to: .starting, lifetime: PhoneBridge.activationWindow
         )) == true else { return }
-        start(Job(id: exchange.id, keyboard: true, needsReturn: resuming))
+        start(Job(id: exchange.id, keyboard: true, needsReturn: resuming || openedFromKeyboard))
     }
 
     private func start(_ nextJob: Job) {
         job = nextJob
+        if nextJob.keyboard {
+            // A background timer can be coalesced for seconds after switching apps.
+            // A wakeup only rechecks an existing job. Polling covers missed signals.
+            notify_register_dispatch(PhoneBridge.wakeName(nextJob.id), &wakeToken, .main) { [weak self] _ in
+                MainActor.assumeIsolated {
+                    guard self?.job?.id == nextJob.id else { return }
+                    self?.tick()
+                }
+            }
+        }
         stage = .starting
         keyboardJob = nextJob.keyboard
         notice = nil
@@ -263,7 +279,11 @@ final class PhoneDictation: ObservableObject {
             let microphone = PCMRecorder()
             recorder = microphone
             try microphone.start { [weak self, weak dictation] frame in
-                guard self?.job?.id == job.id, self?.stage == .recording else { return }
+                guard let self, self.job?.id == job.id, self.stage == .recording else { return }
+                // Don't forward another buffer while a stop or cancel is waiting
+                // for a background notification or timer to run.
+                if job.keyboard { self.tick() }
+                guard self.stage == .recording else { return }
                 dictation?.append(frame)
             }
             if job.keyboard {
@@ -356,6 +376,10 @@ final class PhoneDictation: ObservableObject {
 
     private func end(notice: String?) {
         job = nil
+        if wakeToken != NOTIFY_TOKEN_INVALID {
+            notify_cancel(wakeToken)
+            wakeToken = NOTIFY_TOKEN_INVALID
+        }
         work?.cancel()
         work = nil
         stopAudio()

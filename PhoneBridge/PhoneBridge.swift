@@ -2,11 +2,62 @@ import CryptoKit
 import Foundation
 import Security
 
+// These timers live only in the keyboard process. They never extend a bridge lease.
+struct KeyboardHandoff: Equatable {
+    enum Action { case waiting, open, manual }
+    private enum State: Equatable { case pending(TimeInterval), opening(TimeInterval), manual }
+    private var state: State
+
+    init(now: TimeInterval) { state = .pending(now) }
+
+    mutating func next(at now: TimeInterval, returned: Bool, retry: Bool = false) -> Action {
+        if !retry {
+            switch state {
+            case .pending(let start):
+                // Give the practice field's foreground host one poll. Never launch
+                // from an old tap if iOS suspended or replaced the keyboard.
+                guard !returned, now - start < 1 else { state = .manual; return .manual }
+                if now - start < 0.24 { return .waiting }
+            case .opening(let start):
+                if now - start < 1.2 { return .waiting }
+                state = .manual
+                return .manual
+            case .manual: return .manual
+            }
+        }
+        state = .opening(now)
+        return .open
+    }
+
+    mutating func refused() { state = .manual }
+}
+
+struct KeyboardReturn {
+    private let deadline: TimeInterval
+    private var quietUntil: TimeInterval
+
+    init(now: TimeInterval) {
+        deadline = now + 0.6
+        quietUntil = now + 0.1
+    }
+
+    func isPending(at now: TimeInterval) -> Bool { now < quietUntil && now < deadline }
+
+    mutating func changed(at now: TimeInterval) {
+        if isPending(at: now) { quietUntil = now + 0.1 }
+    }
+}
+
 struct PhoneBridge {
     static let activationWindow: TimeInterval = 25
     static let recordingWindow: TimeInterval = 90
     static let processingWindow: TimeInterval = 40
     static let deliveryWindow: TimeInterval = 12
+
+    // An opaque, single-request wakeup. The authoritative state stays in Keychain.
+    static func wakeName(_ id: UUID) -> String {
+        "org.hushtype.wake." + Data(SHA256.hash(data: Data(id.uuidString.utf8))).base64EncodedString()
+    }
 
     enum Failure: String, Codable {
         case unavailable, microphone, interrupted, noSpeech, expired

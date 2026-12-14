@@ -146,9 +146,10 @@ private struct PhoneHome: View {
             else if let member = MemberAccount.current { "语音仅交给 "+member.origin.host+" 处理。轻声不保存录音和听写历史。" }
             else if MemberAccount.selected { "请重新登录或切换到个人配对。" }
             else { "语音仅交给你连接的私有服务处理。轻声不保存录音和听写历史。" }
-        case .starting: "正在准备麦克风和私有连接。"
+        case .starting: dictation.shouldReturnToKeyboard ? "麦克风准备好后再返回。" : "正在准备麦克风和私有连接。"
         case .recording:
-            if dictation.keyboardJob { "请回到原来的输入框，说完点轻声键盘上的对勾。" }
+            if dictation.shouldReturnToKeyboard { "点左上角返回原 App，或切回原来的输入框。说完点键盘上的对勾。" }
+            else if dictation.keyboardJob { "说完点键盘上的对勾。" }
             else { "说几句话，点完成即可查看本次试音。" }
         case .processing: "麦克风已关闭。"
         }
@@ -242,7 +243,7 @@ private struct PhoneHome: View {
             VStack(alignment: .leading, spacing: 12) {
                 instruction("keyboard", "首次使用时，在「设置 → 通用 → 键盘 → 键盘」添加「轻声」。")
                 instruction("lock.open", "「允许完全访问」只需开启一次，供键盘和轻声交换本次听写。键盘本身不会联网。")
-                instruction("globe", "在其他 App 点轻声键盘的麦克风，再打开轻声或运行「打开轻声听写」快捷指令。看到「正在听」后，返回原输入框，说完点对勾。")
+                instruction("globe", "点键盘的麦克风。跳到轻声时，看到「正在听」再返回原 App。若未跳转，可点「打开轻声」，或用「打开轻声听写」快捷指令。说完点对勾。")
             }
             .padding(.top, 12)
         } label: {
