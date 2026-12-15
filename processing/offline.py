@@ -13,7 +13,9 @@ ROOT = Path(__file__).resolve().parent
 sys.path[:0] = [str(ROOT.parent), str(ROOT.parent/"vendor"), str(ROOT.parent/".build"/"vendor")]
 os.environ.update(HF_HUB_OFFLINE="1", MODELSCOPE_OFFLINE="1", HF_HUB_DISABLE_TELEMETRY="1",
                   DO_NOT_TRACK="1", TOKENIZERS_PARALLELISM="false")
-from processing.guard import REVIEW, comparison, editor_input, evaluate, finalize, needs_edit, prompt, text_blocks
+from processing import brief
+from processing.guard import REVIEW, comparison, editor_input, evaluate, finalize, needs_edit, prompt
+from processing.outline import plan, render
 
 
 def _chat(system, data, tokens, timeout):
@@ -38,7 +40,7 @@ def _chat(system, data, tokens, timeout):
 
 def edit(text, lang, deadline=None):
     baseline = finalize(text, "", lang)
-    if not needs_edit(baseline):
+    if not needs_edit(baseline, text):
         return baseline
     def remaining(limit):
         return limit if deadline is None else min(limit, deadline - time.monotonic())
@@ -50,6 +52,9 @@ def edit(text, lang, deadline=None):
     if baseline.startswith(("我想说", "我想講")):
         instruction += ("\n删去开场白「我想说的就是、我想講」以及不必要的重复，不要把它们改写成观点。"
                         "只保留原文里有的态度，禁止添加示例中的词。不得添加「我觉得」或「应该」。数字和标点格式跟随原文。")
+    else:
+        instruction += ("\n优先删除多余的词句，尽量用原句中的词。保留全部含否定的原话，例如「要不要、保存不了、没有反应」，不要替换同义词。"
+                        "保留原来的空格、数字、人称、标点风格。只输出精炼后的结果。")
     candidate = _chat(instruction, editor_input(baseline), min(1200, 3*len(baseline)+32), timeout)
     proposed, review = evaluate(baseline, candidate, lang)
     if not review:
@@ -108,7 +113,29 @@ def run(model, blob):
         result = stream.result
         if result.text.strip():
             output.append((result.text.strip(), result.lang.strip("<|>")))
-    return " ".join(edit(block, lang, deadline) for block, lang in text_blocks(output))
+    return assemble(output, deadline)
+
+
+def _brief_batch(batch, deadline):
+    def remaining(limit):
+        return limit if deadline is None else min(limit, deadline - time.monotonic())
+    timeout = remaining(min(35, 10+sum(map(len, batch))//16))
+    if timeout < 1:
+        return batch
+    draft = _chat(brief.PROMPT, json.dumps(dict(enumerate(batch)), ensure_ascii=False), 1200, timeout)
+    pending = brief.validate(batch, draft)
+    timeout = remaining(10)
+    if not pending or timeout < 1:
+        return batch
+    verdict = _chat(brief.REVIEW, json.dumps(list(pending.values()), ensure_ascii=False), 32, timeout)
+    return brief.reviewed(batch, pending, verdict)
+
+
+def assemble(parts, deadline):
+    if outline := brief.prepare(parts):
+        return outline.render(item for b in outline.batches() for item in _brief_batch(b, deadline))
+    heading, blocks = plan(parts)
+    return render(heading, (edit(block, lang, deadline) for block, lang in blocks))
 
 
 def serve(output):

@@ -39,7 +39,7 @@ class OfflineTests(unittest.TestCase):
         with patch.object(offline, "_chat", side_effect=[edit, "OK"]):
             self.assertEqual(offline.edit(raw, "zh"), edit)
         with patch.object(offline, "_chat", side_effect=["我觉得"+edit, "OK"]) as llm:
-            self.assertEqual(offline.edit(raw, "zh"), raw)
+            self.assertEqual(offline.edit(raw, "zh"), "报告我们已经写完了，但是预算还没确认，所以先不要发给客户。")
             self.assertEqual(llm.call_count, 1)
 
     def test_bad_edit_redirect_and_outage_keep_original(self):

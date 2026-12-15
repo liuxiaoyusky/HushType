@@ -25,6 +25,8 @@ private final class TypingTextView: NSTextView {
 struct MacInputProbe {
     static let sample = String(repeating: "明天下午四点半。聽日唔好改，keep it private.👋🏽", count: 32)
 
+    static let feedback = sample + "\n\n第一次使用时安装工具。以后自动检查，确认后再更新。"
+
     static func main() async {
         if CommandLine.arguments.contains("--field") {
             showField()
@@ -61,9 +63,9 @@ struct MacInputProbe {
             }
             try await step(0)
             let first = try await capture()
-            guard await first.insert(sample, pasteboard: board, allowTemporaryPaste:false) else { throw Failure.write }
+            guard await first.insert(feedback, pasteboard: board, allowTemporaryPaste:false) else { throw Failure.write }
             try await step(1)
-            print("Passed: inserted into the selected range in a native text view")
+            print("Passed: inserted a multi-paragraph draft into the selected range in a native text view")
             let stale = try await capture()
             try await step(2)
             guard await !stale.insert("wrong", pasteboard: board) else { throw Failure.unexpectedWrite }
@@ -167,10 +169,10 @@ struct MacInputProbe {
             DispatchQueue.main.async {
                 guard let op = data.first else { app.terminate(nil); return }
                 switch op {
-                case 1, 3: reply(area.string == "A" + sample + "B")
+                case 1, 3: reply(area.string == "A" + feedback + "B")
                 case 2: area.setSelectedRange(NSRange(location: 0, length: 0)); reply(true)
                 case 4: reply(window.makeFirstResponder(field))
-                case 5: reply(area.string == "A" + sample + "B" && field.stringValue.isEmpty)
+                case 5: reply(area.string == "A" + feedback + "B" && field.stringValue.isEmpty)
                 case 6: reply(field.stringValue == sample || field.currentEditor()?.string == sample)
                 case 7: reply(window.makeFirstResponder(password))
                 case 8:

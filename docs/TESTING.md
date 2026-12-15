@@ -12,6 +12,17 @@ python3 -m venv .build/test
 
 覆盖普通话改口、粤语日期、英文、中英混说、人名、否定、金额、模型超时、提示词注入、配对码过期、取消及分段合并。网关测试在回环地址使用模拟推理，不会联系真实模型。可另外运行 `docker compose -f server/compose.yaml config --quiet` 检查部署模板，无需启动容器。
 
+### 长语音整理
+
+`test_long.py` 覆盖跨片段改口、自然段与局部清单、逐字记录、模型局部否决、条件和操作顺序。Mac 上可以用系统的 Tingting 与 Samantha 合成同一条 105 秒中英混说样本。脚本只检查合成样本，不读麦克风或历史。需已准备好本机 SenseVoiceSmall 和本机文本模型。
+
+```sh
+python3 -B tests/smoke_long.py --synthesize > .build/feedback-105.pcm
+PYTHONPATH=. "$HOME/Library/Application Support/HushType/SenseVoiceSmall/bin/python" -B tests/smoke_long.py < .build/feedback-105.pcm
+```
+
+在能访问自建 asr 和 editor 的隔离测试容器中，用同一份合成样本运行 `PYTHONPATH=.:vendor python3 -B tests/smoke_long.py --online < .build/feedback-105.pcm`。分别记录整段处理和整理耗时。这里按顺序处理已录好的样本，耗时不等于实时录音结束后的等待时间。验收包括首次使用时安装、以后自动检查、有新版本后用提示词更新、无需手动下载。这段录音描述同一更新流程，问题和流程均应保留为自然段，不逐句编号。禁止把自动检查写成自动更新。
+
 ## 可选成员入口
 
 以下测试在本机回环地址启动临时服务。第一条仅校验 Compose 配置。第二条需要 Nginx 和 OpenSSL，使用临时证书和模拟的飞书服务，验证授权码换取、TLS 1.3、WSS、管理路径隔离和登出撤销，不需要真实应用密钥。
@@ -25,6 +36,14 @@ PYTHONPATH=. .build/test/bin/python -B tests/smoke_access.py --passthrough
 最后一条增加仅转发密文的 TCP 层，需要 Nginx 的 stream 和 http_realip 模块。两种测试都只监听本机，不会更改系统证书信任或关联真实域名。
 
 单元测试覆盖了错误企业、无身份、过期和重复回调、错误的 PKCE 验证串、邀请并发兑换、账号隔离、同账号重复连接、双账号并发、推理中撤销和慢预览。按下文生成合成样本并配置本机模型后，再运行 `PYTHONPATH=. .build/test/bin/python -B tests/smoke_home.py` 验证家庭 CPU 听写。在有真实模型且能解析 `asr` 和 `editor` 的隔离容器内，可用 `PYTHONPATH=.:vendor python3 -B tests/smoke_member_models.py` 验证成员登录、预览、最终稿和取消。只挂载测试代码、OpenCC 和合成样本，不需要用户凭据。
+
+## 跨句改口和列表
+
+在项目根目录分别运行 `.build/test/bin/python -B -m unittest discover -s tests -p 'test_repairs.py'` 和 `.build/test/bin/python -B -m unittest discover -s tests -p 'test_outline.py'`。测试使用合成句和模拟模型，分别检查服务端与 Mac 备用路径。
+
+- 明确改口后检查整段的决定、收件人、理由、时间、金额和条件。两项都不行、引用他人的话、尚未决定的备选项各自保留。
+- 断在小数点、千分位、日期或时间分隔符时检查拼接。把同一句拆成不同的识别片段，再核对整理结果。
+- 明确列举的多件事应按原顺序编号，作为一次最终结果返回。理由、时间备选和型号编号保留在所属事项里。用 `test_gateway.py` 复验整份列表只有一条最终消息。
 
 ## 编译模板
 
