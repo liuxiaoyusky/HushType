@@ -151,7 +151,10 @@ $$('[data-option]').forEach(button => button.addEventListener('click', () => {
 }));
 
 const dialog = $('#film');
-$('.local .text-action').addEventListener('click', () => $('[data-option="local"]').click());
+$$('[data-guide], .local .text-action').forEach(link => link.addEventListener('click', () => {
+  const guide = link.dataset.guide || 'local';
+  $(`[data-option="${guide}"]`).click();
+}));
 const movie = dialog.querySelector('video');
 if (typeof dialog.showModal === 'function') {
   $('#watch').addEventListener('click', event => {

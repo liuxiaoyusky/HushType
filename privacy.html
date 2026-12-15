@@ -1,0 +1,31 @@
+<!doctype html>
+<html lang="zh-Hans">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width,initial-scale=1">
+  <meta name="referrer" content="no-referrer">
+  <meta http-equiv="Content-Security-Policy" content="default-src 'self'; base-uri 'none'; object-src 'none'; form-action 'none'; connect-src 'none'; frame-src 'none'">
+  <title>隐私与支持 · 轻声 HushType</title>
+  <link rel="stylesheet" href="site.css">
+  <link rel="icon" href="icon.svg" type="image/svg+xml">
+</head>
+<body>
+<main class="policy">
+  <a href="./">← 轻声 HushType</a>
+  <h1>隐私与支持</h1>
+  <p>适用于轻声 1.0.0 的 Mac 下载版和 iPhone 公开版。更新于 2026 年 12 月 15 日。</p>
+  <h2>谁会收到录音？</h2>
+  <p>Mac 本机听写在电脑上运行。首次下载语音模型时，Hugging Face 及其下载服务会收到网络请求，不会收到录音或草稿。选用本机 Ollama 时，文字会在本机处理。</p>
+  <p>iPhone 需要连接听写服务。Mac 也可以选择连接。登录前请核对域名，确认你信任服务运营方。听写时，录音通过加密连接传到该服务，服务会处理声音和文字并返回结果。轻声项目不提供公共听写服务器。运营方可以接触处理中的内容，请先核对其隐私和留存规则。</p>
+  <h2>键盘和权限</h2>
+  <p>麦克风由主应用控制。你主动开始听写后才会收音。选择连续听写时，两句之间保持静音，手动关闭或超时即结束。允许键盘完全访问后，键盘与主应用可通过加密交接完成语音输入。未允许时仍可输入数字、符号和空格，或使用删除键。轻声不会替你按下发送键。</p>
+  <p>Mac 辅助功能用于定位输入框并填入文字。如允许临时粘贴，轻声会尝试恢复原剪贴板，其他剪贴板工具仍可能保留副本。你可以在设置中关闭临时粘贴，或在系统设置中撤回麦克风与辅助功能权限。</p>
+  <h2>保存、退出与删除</h2>
+  <p>轻声不把听写录音存为历史文件。Mac 的文字历史加密保存在本机，可从「听写历史」删除。iPhone 不提供听写历史，键盘和主应用间的临时结果用后清理。填入其他应用后的草稿由该应用管理。</p>
+  <p>使用企业飞书登录时，登录服务向飞书验证身份和企业归属。好友邀请无需飞书。服务端可保存授权、账号标识和会话状态。你可以在「账号与连接」退出登录。需要撤销授权、删除服务端账号数据或处理丢失设备时，请联系发放邀请的机主或企业管理员。</p>
+  <h2 id="support">使用帮助</h2>
+  <p>Mac 无法试音时，请确认模型已下载并且麦克风已授权。iPhone 无法连接时，请核对服务域名、邀请有效期和网络。可查阅<a href="https://github.com/liuxiaoyusky/HushType/blob/main/docs/ACCESS.md">服务配置说明</a>。</p>
+  <p>如需帮助或提出隐私问题，请在 <a href="https://github.com/liuxiaoyusky/HushType/issues">GitHub 反馈</a>。该页面公开可见，请只提交系统版本、复现步骤和虚构示例。请勿上传真实录音、聊天、服务地址、账号或邀请码。</p>
+</main>
+</body>
+</html>
