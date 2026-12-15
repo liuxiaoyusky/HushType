@@ -14,6 +14,9 @@ final class KeyboardPanel: UIView {
     private let comma = UIButton(type: .system)
     private let period = UIButton(type: .system)
     private let space = UIButton(type: .system)
+    private let previewCard = UIView()
+    private let previewWindow = UIView()
+    private let preview = UILabel()
     private var palette: [UIButton] = []
     private let insert: (String) -> Void
     private var secondaryKey: UIColor { .label.withAlphaComponent(0.09) }
@@ -57,6 +60,18 @@ final class KeyboardPanel: UIView {
         space.backgroundColor = .label.withAlphaComponent(0.16)
         cancel.isHidden = true
         globe.isHidden = true
+        previewCard.isHidden = true
+        previewCard.backgroundColor = .secondarySystemGroupedBackground
+        previewCard.layer.cornerCurve = .continuous
+        previewCard.layer.cornerRadius = 18
+        previewWindow.clipsToBounds = true
+        preview.accessibilityIdentifier = "Hush.Preview"
+        preview.numberOfLines = 0
+        preview.font = .systemFont(ofSize: 18)
+        previewWindow.addSubview(preview)
+        previewCard.addSubview(previewWindow)
+        addSubview(previewCard)
+        bringSubviewToFront(headline)
     }
 
     required init?(coder: NSCoder) { fatalError("Use init(insert:)") }
@@ -109,6 +124,21 @@ final class KeyboardPanel: UIView {
         if enabled { showVoice() }
     }
 
+    func setListening(_ listening: Bool) {
+        previewCard.isHidden = !listening
+        for key in [comma, period, space, backspace] { key.isHidden = listening }
+        mark.tintColor = listening ? .systemGreen : .label
+        headline.textColor = listening ? .label : .secondaryLabel
+        if !listening { setPreview(nil) }
+        setNeedsLayout()
+    }
+
+    func setPreview(_ text: String?) {
+        preview.text = text
+        preview.isHidden = text == nil
+        setNeedsLayout()
+    }
+
     override func layoutSubviews() {
         super.layoutSubviews()
         let safe = bounds.inset(by: safeAreaInsets)
@@ -146,6 +176,28 @@ final class KeyboardPanel: UIView {
         place(comma, left, base, side, side)
         place(space, mid - 59, base, 118, side)
         place(period, right - side, base, side, side)
+        if !previewCard.isHidden {
+            let gap: CGFloat = compact ? 6 : 12
+            let y = top + 44 + gap
+            let checkY = bottom - micHeight - (compact ? 21 : 30)
+            place(microphone, mid - width / 2, checkY, width, micHeight)
+            place(globe, left, microphone.frame.midY - side / 2, side, side)
+            detail.frame = CGRect(x: left, y: microphone.frame.maxY, width: right - left,
+                                  height: bottom - microphone.frame.maxY)
+            previewCard.frame = CGRect(x: left, y: y, width: right - left, height: max(0, checkY - gap - y))
+            // Keep the last lines together. Multiline head truncation would
+            // keep the first lines and elide the middle of a correction.
+            let line = preview.font.lineHeight
+            let maxHeight = max(1, floor((previewCard.bounds.height - 12) / line)) * line
+            let textWidth = max(1, previewCard.bounds.width - 28)
+            let height = preview.sizeThatFits(CGSize(width: textWidth, height: .greatestFiniteMagnitude)).height
+            let shown = min(height, ceil(maxHeight))
+            previewWindow.frame = CGRect(x: 14, y: (previewCard.bounds.height - shown) / 2,
+                                         width: textWidth, height: shown)
+            preview.frame = CGRect(x: 0, y: shown - height, width: textWidth, height: height)
+            headline.frame = preview.isHidden ? previewCard.frame :
+                CGRect(x: left + 72, y: top, width: right - left - 144, height: 36)
+        }
         if !palette.isEmpty {
             let gap: CGFloat = 5
             let keyWidth = min(80, (hintWidth - 4 * gap) / 5)

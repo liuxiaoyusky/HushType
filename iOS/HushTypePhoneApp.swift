@@ -60,7 +60,6 @@ private struct PhoneHome: View {
                     header
                     listeningCard
                     pairingRow
-                    practice
                     instructions
                 }
             }
@@ -86,6 +85,9 @@ private struct PhoneHome: View {
                 sampleField = ""
             }
         }
+        .onChange(of: fieldFocused) { _, focused in
+            dictation.practiceFocused = focused && scenePhase == .active
+        }
     }
 
     private var handoff: some View {
@@ -98,7 +100,7 @@ private struct PhoneHome: View {
             Text(ready ? "返回聊天框再说" : "正在准备麦克风")
                 .font(.largeTitle.bold())
                 .accessibilityAddTraits(.isHeader)
-            Text(ready ? "点左上角回到原 App。键盘显示「正在听」就可以说话，说完点勾，文字自动填入。" : "稍等一下，这里不用说话。")
+            Text(ready ? "点屏幕左上角回到原 App。键盘显示「正在听」就直接说，不用再点麦克风。" : "接通后请回到原来的输入框。这里不用说话。")
                 .foregroundStyle(.secondary)
             if ready {
                 Text(dictation.isWaitingMuted ? "当前已静音" : "尚未开始识别")
@@ -106,15 +108,17 @@ private struct PhoneHome: View {
                     .foregroundStyle(accent)
                 if dictation.isWaitingMuted {
                     Divider().padding(.top, 8)
-                    Toggle("连续听写", isOn: Binding(
-                        get: { dictation.standbyDuration != .off },
-                        set: { dictation.standbyDuration = $0 ? .oneMinute : .off }
-                    ))
-                    .font(.body.weight(.medium))
-                    if dictation.standbyDuration != .off {
-                        standbyPicker(allowOff: false)
+                    Text("连续听写").font(.headline)
+                    Picker("连续听写", selection: $dictation.standbyDuration) {
+                        ForEach(StandbyDuration.allCases, id: \.self) { duration in
+                            Text(duration.title).tag(duration)
+                        }
                     }
-                    Text("开启后，下一句可在键盘直接说。等待时静音，橙点可能保留。")
+                    .pickerStyle(.segmented)
+                    .accessibilityIdentifier("Hush.ReturnDuration")
+                    Text(dictation.standbyDuration == .off
+                         ? "选一个待命时长，下次点麦就能留在聊天框。待命时静音，橙点可能保留。"
+                         : "下一句直接在键盘点麦。空闲 \(dictation.standbyDuration.title) 后关闭，待命时静音，橙点可能保留。")
                         .font(.footnote)
                         .foregroundStyle(.secondary)
                 } else {
@@ -199,7 +203,7 @@ private struct PhoneHome: View {
         case .idle:
             if dictation.isOffline { "手机离线后无法听写，连网后可再试。" }
             else if let notice = dictation.notice { notice }
-            else if dictation.paired { "切到轻声键盘，点麦克风说话。说完点勾，文字自动填到光标处。" }
+            else if dictation.paired { "在飞书等 App 的输入框切到轻声键盘。点麦说话，预览在键盘上，点勾填入。" }
             else if MemberAccount.selected { "请重新登录或切换到个人配对。" }
             else { "语音仅交给你连接的私有服务处理。轻声不保存录音和听写历史。" }
         case .starting: "正在准备麦克风。"
@@ -212,16 +216,13 @@ private struct PhoneHome: View {
         }
     }
 
-    private func standbyPicker(allowOff: Bool) -> some View {
-        let label = allowOff ? "连续听写" : "空闲多久后关闭"
-        return HStack {
-            Text(label).font(.subheadline.weight(.semibold))
+    private var standbyPicker: some View {
+        HStack {
+            Text("连续听写").font(.subheadline.weight(.semibold))
             Spacer()
-            Picker(label, selection: $dictation.standbyDuration) {
+            Picker("连续听写", selection: $dictation.standbyDuration) {
                 ForEach(StandbyDuration.allCases, id: \.self) { duration in
-                    if allowOff || duration != .off {
-                        Text(duration.title).tag(duration)
-                    }
+                    Text(duration.title).tag(duration)
                 }
             }
             .labelsHidden()
@@ -235,7 +236,7 @@ private struct PhoneHome: View {
     private var controls: some View {
         if dictation.stage == .idle {
             if dictation.paired {
-                standbyPicker(allowOff: true)
+                standbyPicker
                 if dictation.standbyDuration != .off {
                     Text("空闲 \(dictation.standbyDuration.title) 后自动关闭，每次说完重新计时。待命时静音，不识别、不上传，橙点可能仍亮。")
                         .font(.footnote).foregroundStyle(.secondary)
@@ -244,16 +245,9 @@ private struct PhoneHome: View {
                         dictation.prepareKeyboard()
                     }
                 } else {
-                    Text("说完即关麦，下次可能需要再打开轻声。想连续说几句，可选 1 分钟、5 分钟、15 分钟或 1 小时。")
+                    Text("每句结束后都会关麦。选一个待命时长，接通一次后就能留在聊天框里连续听写。")
                         .font(.footnote).foregroundStyle(.secondary)
                 }
-                Button("开始试音") {
-                    fieldFocused = false
-                    dictation.tryMicrophone()
-                }
-                .font(.subheadline)
-                .frame(minHeight: 44)
-                .disabled(dictation.isOffline)
             } else {
                 action("登录或配对", icon: "link") { pairing = true }
             }
@@ -349,6 +343,17 @@ private struct PhoneHome: View {
                 instruction("mic.fill", "实心麦克风可以直接说。空心麦克风可能先打开轻声，看到「返回聊天框再说」就点左上角。")
                 instruction("checkmark", "键盘显示「正在听」后再说，说完点勾。若系统重建了输入框，核对光标后点「填入这里」。不会自动发送。")
                 instruction("power", "键盘左上角的电源键可以提前结束连续听写。试音只用于检查麦克风，不会填入其他应用。")
+                if dictation.paired {
+                    Divider()
+                    practice
+                    Button("开始试音") {
+                        fieldFocused = false
+                        dictation.tryMicrophone()
+                    }
+                    .font(.subheadline)
+                    .frame(minHeight: 44)
+                    .disabled(dictation.isOffline || dictation.stage != .idle)
+                }
             }
             .padding(.top, 12)
         } label: {

@@ -94,6 +94,11 @@ struct PhoneBridge {
         let ciphertext: Data
     }
 
+    private enum Payload: String {
+        case result = "HushType iOS dictation"
+        case preview = "HushType iOS preview"
+    }
+
     struct Exchange: ExpiringBridgeItem {
         let id: UUID
         let recipientKey: Data
@@ -102,6 +107,12 @@ struct PhoneBridge {
         var expires: Date
         var failure: Failure?
         var envelope: Envelope?
+        var preview: Envelope?
+
+        func previewText(recipient: Curve25519.KeyAgreement.PrivateKey) throws -> String? {
+            guard phase == .recording, expires > Date(), let preview else { return nil }
+            return try PhoneBridge.open(preview, id: id, recipient: recipient, purpose: .preview)
+        }
     }
 
     // An idle lease holds no result, identity, recording or private key.
@@ -187,6 +198,7 @@ struct PhoneBridge {
     func transition(_ id: UUID, from: Phase, to: Phase, lifetime: TimeInterval) throws -> Bool {
         try withExchange { current in
             guard var exchange = current, exchange.id == id, exchange.phase == from else { return false }
+            exchange.preview = nil
             exchange.phase = to
             exchange.expires = Date().addingTimeInterval(lifetime)
             current = exchange
@@ -198,6 +210,7 @@ struct PhoneBridge {
         try withExchange { current in
             guard var exchange = current, exchange.id == id, exchange.phase != .completed else { return }
             exchange.phase = .failed
+            exchange.preview = nil
             exchange.failure = failure
             exchange.expires = Date().addingTimeInterval(Self.deliveryWindow)
             current = exchange
@@ -210,17 +223,20 @@ struct PhoneBridge {
         }
     }
 
+    func publishPreview(_ id: UUID, text: String) throws {
+        try withExchange { current in
+            guard var exchange = current, exchange.id == id, exchange.phase == .recording else { return }
+            exchange.preview = try Self.seal(text, for: exchange, purpose: .preview)
+            current = exchange
+        }
+    }
+
     func complete(_ id: UUID, text: String) throws -> Bool {
         try withExchange { current in
             guard var exchange = current, exchange.id == id, exchange.phase == .processing else {
                 return false
             }
-            let recipient = try Curve25519.KeyAgreement.PublicKey(rawRepresentation: exchange.recipientKey)
-            let sender = Curve25519.KeyAgreement.PrivateKey()
-            let key = try Self.encryptionKey(own: sender, remote: recipient, id: id)
-            let sealed = try AES.GCM.seal(Data(text.utf8), using: key)
-            guard let ciphertext = sealed.combined else { throw BridgeError.invalidResult }
-            exchange.envelope = Envelope(senderKey: sender.publicKey.rawRepresentation, ciphertext: ciphertext)
+            exchange.envelope = try Self.seal(text, for: exchange, purpose: .result)
             exchange.phase = .completed
             exchange.expires = Date().addingTimeInterval(Self.deliveryWindow)
             current = exchange
@@ -235,8 +251,23 @@ struct PhoneBridge {
             return exchange.envelope
         }
         guard let envelope else { return nil }
+        return try Self.open(envelope, id: id, recipient: recipient, purpose: .result)
+    }
+
+    private static func seal(_ text: String, for exchange: Exchange, purpose: Payload) throws -> Envelope {
+        let recipient = try Curve25519.KeyAgreement.PublicKey(rawRepresentation: exchange.recipientKey)
+        let sender = Curve25519.KeyAgreement.PrivateKey()
+        let key = try encryptionKey(own: sender, remote: recipient, id: exchange.id, purpose: purpose)
+        let sealed = try AES.GCM.seal(Data(text.utf8), using: key)
+        guard let ciphertext = sealed.combined else { throw BridgeError.invalidResult }
+        return Envelope(senderKey: sender.publicKey.rawRepresentation, ciphertext: ciphertext)
+    }
+
+    private static func open(
+        _ envelope: Envelope, id: UUID, recipient: Curve25519.KeyAgreement.PrivateKey, purpose: Payload
+    ) throws -> String {
         let sender = try Curve25519.KeyAgreement.PublicKey(rawRepresentation: envelope.senderKey)
-        let key = try Self.encryptionKey(own: recipient, remote: sender, id: id)
+        let key = try encryptionKey(own: recipient, remote: sender, id: id, purpose: purpose)
         let data = try AES.GCM.open(AES.GCM.SealedBox(combined: envelope.ciphertext), using: key)
         guard let text = String(data: data, encoding: .utf8) else { throw BridgeError.invalidResult }
         return text
@@ -245,16 +276,19 @@ struct PhoneBridge {
     private static func encryptionKey(
         own: Curve25519.KeyAgreement.PrivateKey,
         remote: Curve25519.KeyAgreement.PublicKey,
-        id: UUID
+        id: UUID, purpose: Payload
     ) throws -> SymmetricKey {
         try own.sharedSecretFromKeyAgreement(with: remote).hkdfDerivedSymmetricKey(
             using: SHA256.self, salt: Data(id.uuidString.utf8),
-            sharedInfo: Data("HushType iOS dictation".utf8), outputByteCount: 32
+            sharedInfo: Data(purpose.rawValue.utf8), outputByteCount: 32
         )
     }
 
     private func withExchange<T>(_ update: (inout Exchange?) throws -> T) throws -> T {
-        try withRecord(account: "utterance", update)
+        // A preview may race the keyboard's stop or cancel. Recheck the
+        // request ID and phase against the winning revision before retrying.
+        do { return try withRecord(account: "utterance", update) }
+        catch BridgeError.busy { return try withRecord(account: "utterance", update) }
     }
 
     // Compare the revision in the same Keychain operation as the write or

@@ -26,7 +26,7 @@ final class KeyboardViewController: UIInputViewController {
         var confirmHere = false
         var openApp = false
 
-        static let ready = Presentation(title: "点击开启听写", hint: "返回聊天框再说", buttonIcon: "mic", canPress: true)
+        static let ready = Presentation(title: "点击开启听写", hint: "点麦会打开轻声，返回后直接说", buttonIcon: "mic", canPress: true)
         static let connecting = Presentation(title: "正在接通", buttonIcon: "ellipsis", canCancel: true)
         static let manual = Presentation(
             title: "还没接通", hint: "也可从主屏幕打开轻声，再返回这里",
@@ -51,6 +51,7 @@ final class KeyboardViewController: UIInputViewController {
     private var uptime: TimeInterval { ProcessInfo.processInfo.systemUptime }
     private var active = false
     private var presentation: Presentation?
+    private var lastPreview: PhoneBridge.Envelope?
     private var standby: PhoneBridge.Standby?
     private var feedback: (String, Date)?
 
@@ -114,6 +115,7 @@ final class KeyboardViewController: UIInputViewController {
 
     override func viewWillDisappear(_ animated: Bool) {
         active = false
+        clearPreview()
         poll?.cancel()
         poll = nil
         returning = nil
@@ -172,6 +174,7 @@ final class KeyboardViewController: UIInputViewController {
             panel.disconnect.isHidden = true
         }
         guard hasFullAccess else {
+            clearPreview()
             if Date() < checkUntil {
                 render(.checking)
                 return
@@ -246,17 +249,26 @@ final class KeyboardViewController: UIInputViewController {
             case .returned:
                 render(.connecting)
             case .recording:
+                guard anchor.recordingController == nil || anchor.recordingController == ObjectIdentifier(self) else {
+                    discardAnchor()
+                    renderIdle()
+                    return
+                }
                 anchor.recordingController = ObjectIdentifier(self)
                 Self.anchor = anchor
                 render(Presentation(
                     title: "正在听",
-                    hint: anchor.returnCandidate == nil ? "说完点对勾" : "请确认当前输入框",
+                    hint: anchor.returnCandidate == nil ? "说完点勾，整理后填入" : "核对光标，点勾完成听写",
                     buttonIcon: "checkmark",
                     canPress: true,
                     isRecording: true,
                     canCancel: true,
                     confirmHere: anchor.returnCandidate != nil
                 ))
+                if exchange.preview != lastPreview {
+                    lastPreview = exchange.preview
+                    panel.setPreview(try? exchange.previewText(recipient: anchor.recipient))
+                }
             case .stopRequested, .processing:
                 render(Presentation(
                     title: "正在整理",
@@ -349,7 +361,7 @@ final class KeyboardViewController: UIInputViewController {
                 return
             }
         } else {
-            let mode = standby
+            let mode = standby ?? (try? bridge.standby())
             let anchor = Anchor(
                 request: UUID(), document: textDocumentProxy.documentIdentifier,
                 recipient: Curve25519.KeyAgreement.PrivateKey(), standbyID: mode?.id,
@@ -386,6 +398,7 @@ final class KeyboardViewController: UIInputViewController {
     }
 
     private func discardAnchor() {
+        clearPreview()
         if let anchor = Self.anchor {
             Self.anchor = nil
             try? bridge?.discard(anchor.request)
@@ -428,9 +441,16 @@ final class KeyboardViewController: UIInputViewController {
         textDocumentProxy.deleteBackward()
     }
 
+    private func clearPreview() {
+        lastPreview = nil
+        panel.setPreview(nil)
+    }
+
     private func render(_ next: Presentation) {
         guard next != presentation else { return }
         presentation = next
+        if !next.isRecording { lastPreview = nil }
+        panel.setListening(next.isRecording)
         panel.headline.text = next.title
         panel.detail.text = next.hint
         panel.setCancellable(next.canCancel)

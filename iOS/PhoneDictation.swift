@@ -58,6 +58,7 @@ final class PhoneDictation: ObservableObject {
     @Published private(set) var paired = Pairing.isConfigured
     @Published private(set) var notice: String?
     @Published private(set) var previewResult: String?
+    var practiceFocused = false
 
     // Off until explicitly selected. The preference grants no right to start
     // an audio session without a keyboard tap or the foreground prepare button.
@@ -116,8 +117,10 @@ final class PhoneDictation: ObservableObject {
             tick(resuming: resuming)
         case .background:
             foreground = false
+            practiceFocused = false
             previewResult = nil
             if let job, !job.keyboard || stage == .starting { cancel() }
+            if stage == .returning { tick() }
             if job == nil && standby == nil { stopTimer() }
         default:
             break
@@ -274,7 +277,7 @@ final class PhoneDictation: ObservableObject {
                 end(notice: nil)
                 return
             }
-            guard let exchange, standby.accepts(exchange) else { return }
+            guard !foreground || practiceFocused, let exchange, standby.accepts(exchange) else { return }
             guard (try? bridge?.transition(
                 exchange.id, from: .requested, to: .starting, lifetime: PhoneBridge.activationWindow
             )) == true else { return }
@@ -303,7 +306,10 @@ final class PhoneDictation: ObservableObject {
         guard (try? bridge?.transition(
             exchange.id, from: .requested, to: .starting, lifetime: PhoneBridge.activationWindow
         )) == true else { return }
-        start(Job(id: exchange.id, keyboard: true, needsReturn: resuming || openedFromKeyboard))
+        // Polling can win the race with the URL callback. Only our explicitly
+        // focused practice field may start a keyboard recording in this app.
+        let practicing = practiceFocused && !resuming && !openedFromKeyboard
+        start(Job(id: exchange.id, keyboard: true, needsReturn: !practicing))
     }
 
     private func watch(_ id: UUID?) {
@@ -415,6 +421,7 @@ final class PhoneDictation: ObservableObject {
     }
 
     private func beginCapture(_ job: Job, from phase: PhoneBridge.Phase) {
+        guard !job.keyboard || !foreground || practiceFocused else { cancel(); return }
         guard let recorder, inputReady, Pairing.isConfigured else {
             fail(job, .interrupted)
             return
@@ -424,7 +431,11 @@ final class PhoneDictation: ObservableObject {
                 job.id, from: phase, to: .recording, lifetime: PhoneBridge.recordingWindow
             )) == true else { end(notice: nil); return }
         }
-        let dictation = DictationSession(allowLocal: false) { [weak self] status in
+        let preview: ((String) -> Void)? = job.keyboard ? { [weak self] text in
+            guard let self, self.job?.id == job.id, self.stage == .recording else { return }
+            try? self.bridge?.publishPreview(job.id, text: text)
+        } : nil
+        let dictation = DictationSession(allowLocal: false, onPreview: preview) { [weak self] status in
             guard self?.job?.id == job.id, status == "无法连接私有服务" else { return }
             self?.fail(job, .unavailable)
         }

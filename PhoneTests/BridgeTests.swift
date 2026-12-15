@@ -177,6 +177,57 @@ final class BridgeTests: XCTestCase {
         XCTAssertTrue(try bridge.transition(id, from: .stopRequested, to: .processing, lifetime: 10))
     }
 
+    func testPreviewIsEncryptedReplacedAndNeverDeliveredAsTheResult() throws {
+        let bridge = try PhoneBridge()
+        let id = UUID(), key = Curve25519.KeyAgreement.PrivateKey()
+        try bridge.request(id: id, recipientKey: key.publicKey)
+        defer { try? bridge.discard(id) }
+        try bridge.publishPreview(id, text: "too early")
+        XCTAssertNil(try bridge.current()?.preview)
+        XCTAssertTrue(try bridge.transition(id, from: .requested, to: .recording, lifetime: 10))
+        let expires = try XCTUnwrap(bridge.current()?.expires)
+        try bridge.publishPreview(UUID(), text: "wrong request")
+        XCTAssertNil(try bridge.current()?.preview)
+        let first = "明天下午三点，先别发给客户"
+        try bridge.publishPreview(id, text: first)
+        let live = try XCTUnwrap(bridge.current())
+        XCTAssertEqual(live.expires, expires)
+        XCTAssertNil(live.envelope)
+        XCTAssertNil(try XCTUnwrap(live.preview).ciphertext.range(of: Data(first.utf8)))
+        XCTAssertEqual(try live.previewText(recipient: key), first)
+        XCTAssertThrowsError(try live.previewText(recipient: .init()))
+        XCTAssertNil(try bridge.takeResult(id, recipient: key))
+        try bridge.publishPreview(id, text: "不对，四点半")
+        XCTAssertEqual(try bridge.current()?.previewText(recipient: key), "不对，四点半")
+        XCTAssertTrue(try bridge.transition(id, from: .recording, to: .stopRequested, lifetime: 10))
+        try bridge.publishPreview(id, text: "late")
+        XCTAssertNil(try bridge.current()?.preview)
+        XCTAssertTrue(try bridge.transition(id, from: .stopRequested, to: .processing, lifetime: 10))
+        XCTAssertTrue(try bridge.complete(id, text: "明天下午四点半，先别发给客户。"))
+        var swapped = try XCTUnwrap(bridge.current())
+        swapped.phase = .recording
+        swapped.preview = swapped.envelope
+        XCTAssertThrowsError(try swapped.previewText(recipient: key))
+        XCTAssertEqual(try bridge.takeResult(id, recipient: key), "明天下午四点半，先别发给客户。")
+        XCTAssertNil(try bridge.takeResult(id, recipient: key))
+    }
+
+    func testPreviewClearsOnFailureAndCancellation() throws {
+        let bridge = try PhoneBridge()
+        for cancel in [false, true] {
+            let id = UUID(), key = Curve25519.KeyAgreement.PrivateKey()
+            try bridge.request(id: id, recipientKey: key.publicKey)
+            defer { try? bridge.discard(id) }
+            XCTAssertTrue(try bridge.transition(id, from: .requested, to: .recording, lifetime: 10))
+            try bridge.publishPreview(id, text: "只显示在键盘")
+            XCTAssertNotNil(try bridge.current()?.preview)
+            if cancel { try bridge.discard(id) } else { try bridge.fail(id, .interrupted) }
+            try bridge.publishPreview(id, text: "late")
+            XCTAssertNil(try bridge.current()?.preview)
+            XCTAssertNil(try bridge.takeResult(id, recipient: key))
+        }
+    }
+
     func testRejectsWrongTransactionAndDeliversOnce() throws {
         let bridge = try PhoneBridge()
         let id = UUID()
