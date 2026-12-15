@@ -54,11 +54,11 @@
     <h1 id="claim">说错了？接着说。</h1>
     <p>轻声是 Mac 和 iPhone 上的开源语音输入工具。<br>去掉口头禅，听懂改口，直接填回输入框。</p>
     <div class="actions">
-      <a class="primary" href="#start" data-guide="local">Mac 安装说明 <svg aria-hidden="true"><use href="#chevron"/></svg></a>
+      <a class="primary" href="https://github.com/liuxiaoyusky/HushType/releases/download/v1.0.0/HushType-1.0.0.dmg" download>下载 Mac 版 <svg aria-hidden="true"><use href="#chevron"/></svg></a>
       <a class="watch" href="#start" data-guide="phone">iPhone 测试进度</a>
     </div>
     <div class="release-meta">
-      <a href="https://github.com/liuxiaoyusky/HushType/blob/release/hushtype-1.0.0/docs/RELEASE.md">v1.0.0 预览说明</a>
+      <a href="https://github.com/liuxiaoyusky/HushType/releases/tag/v1.0.0">v1.0.0 更新记录</a>
       <span aria-hidden="true">·</span>
       <a id="watch" href="media/film.mp4" aria-haspopup="dialog"><svg aria-hidden="true"><use href="#play"/></svg>观看演示 <span>0:48</span></a>
     </div>
@@ -112,7 +112,7 @@
   </section>
   <section class="start" id="start" aria-labelledby="start-title">
     <h2 id="start-title">在哪里用轻声？</h2>
-    <p class="intro-note">轻声 1.0.0 正在准备发布。目前可从源码构建，或先了解安装条件。</p>
+    <p class="intro-note">Mac 版已可下载，iPhone 版正在准备公开测试。</p>
     <div class="install">
       <div class="choices" role="group" aria-label="选择安装方式">
         <button aria-pressed="true" data-option="local"><svg viewBox="0 0 24 24" aria-hidden="true"><rect x="3.5" y="4" width="17" height="13.5" rx="2"/><path d="M1 20.5h22"/></svg>Mac 本机</button>
@@ -122,9 +122,9 @@
       <div class="guides" aria-live="polite">
         <article id="local" class="guide">
           <h3>只用一台 Mac 就能开始</h3>
-          <p>Apple 芯片 · macOS 14 及以上。DMG 已签名，公证尚未完成，暂未开放下载。</p>
-          <ol><li>安装包发布后，将轻声拖入「应用程序」，无需安装 Xcode。</li><li>首次打开时下载约 240 MB 的 SenseVoiceSmall 模型，之后可离线使用。</li><li>允许使用麦克风，按 Fn 试说一句。自动回填需要辅助功能权限。</li></ol>
-          <a class="text-action" href="https://github.com/liuxiaoyusky/HushType#先在-mac-上用">查看 Mac 源码构建步骤 <svg aria-hidden="true"><use href="#go"/></svg></a>
+          <p>Apple 芯片 · macOS 14 及以上。安装包约 42 MB，已通过 Apple 公证。</p>
+          <ol><li>打开 DMG，将轻声拖入「应用程序」，无需安装 Xcode。</li><li>首次打开时下载约 240 MB 的 SenseVoiceSmall 模型，之后可离线使用。</li><li>允许使用麦克风，按 Fn 试说一句。自动回填需要辅助功能权限。</li></ol>
+          <a class="text-action" href="https://github.com/liuxiaoyusky/HushType/releases/download/v1.0.0/HushType-1.0.0.dmg">下载 Mac 版 1.0.0 <svg aria-hidden="true"><use href="#go"/></svg></a>
         </article>
         <article id="phone" class="guide" hidden>
           <h3>在手机键盘上发起听写</h3>
@@ -153,10 +153,10 @@
       <p>可以。普通话优先使用简体字，粤语保留口语并使用繁体字，英文保留原文。发出之前，建议核对人名、数字和日期。</p>
     </details>
     <details><summary>iPhone 也能断网听写吗？</summary>
-      <p>目前离线识别只支持 Mac。iPhone 要能连到已配对的服务，连接失败时不会把录音留在手机上等待重传。受系统限制，有时需要打开主 App 再返回。</p>
+      <p>目前离线识别只支持 Mac。iPhone 要能连到已登录的服务，连接失败时不会把录音留在手机上等待重传。受系统限制，有时需要打开主 App 再返回。</p>
     </details>
     <details><summary>需要订阅吗？有哪些版本？</summary>
-      <p>轻声源码使用 <a href="https://github.com/liuxiaoyusky/HushType/blob/main/LICENSE">Apache 2.0 许可证</a>，不需要订阅。目前有 Mac 和 iPhone 源码版，未提供 Windows 或 Android 客户端。模型许可、主机和网络成本由部署者自行确认。</p>
+      <p>轻声源码使用 <a href="https://github.com/liuxiaoyusky/HushType/blob/main/LICENSE">Apache 2.0 许可证</a>，不需要订阅。Mac 版可以直接安装，iPhone 版的 TestFlight 邀请尚未开放。两个平台都提供源码。模型许可、主机和网络成本由部署者自行确认。</p>
     </details>
   </section>
 </main>
