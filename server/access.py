@@ -13,18 +13,25 @@ import sqlite3
 import time
 
 ROOT = Path("access-data")
+FEISHU_MODES = ("feishu", "feishu-pilot")
 HEX = re.compile(r"[0-9a-f]{64}")
 ORIGIN = re.compile(r"https://(?=.{1,253}$)(?:[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?\.)+[a-z]{2,63}")
 
 
 def check(config):
     mode = config.get("mode")
-    if mode not in ("feishu", "invite") or not ORIGIN.fullmatch(config.get("origin", "")):
+    if mode not in (*FEISHU_MODES, "invite") or not ORIGIN.fullmatch(config.get("origin", "")):
         raise ValueError("Expected one mode and an HTTPS origin without a path or port")
-    if mode == "feishu" and (not re.fullmatch(r"cli_[a-zA-Z0-9]+", config.get("app_id", ""))
-                             or not config.get("app_secret", "").strip()
-                             or not config.get("tenant_key", "").strip()):
+    if mode in FEISHU_MODES and (not re.fullmatch(r"cli_[a-zA-Z0-9]+", config.get("app_id", ""))
+                                 or not config.get("app_secret", "").strip()
+                                 or not config.get("tenant_key", "").strip()):
         raise ValueError("Missing Feishu application or enterprise")
+    if mode == "feishu-pilot":
+        owner = config.get("pilot_open_id")
+        if not isinstance(owner, str) or not re.fullmatch(r"ou_[a-zA-Z0-9_-]{16,128}", owner):
+            raise ValueError("The pilot requires one verified open_id from this Feishu app")
+    elif "pilot_open_id" in config:
+        raise ValueError("A single pilot account requires feishu-pilot mode")
 
 
 def digest(value):
@@ -54,6 +61,9 @@ class Store:
         self.mode = config["mode"]
         self.db = db
         scope = [self.mode, config["origin"], config.get("app_id"), config.get("tenant_key")]
+        self.pilot = config.get("pilot_open_id")
+        if self.pilot:
+            scope.append(self.pilot)
         policy = digest(json.dumps(scope))
         with closing(sqlite3.connect(db)) as conn, conn:
             conn.execute("CREATE TABLE IF NOT EXISTS deployment (id INTEGER PRIMARY KEY, policy TEXT, salt BLOB)")
@@ -91,8 +101,10 @@ class Store:
             return self._issue(conn, row[0], 30 * 86400)
 
     def feishu(self, open_id):
-        if self.mode != "feishu":
+        if self.mode not in FEISHU_MODES:
             raise ValueError("Not in Feishu mode")
+        if self.mode == "feishu-pilot" and open_id != self.pilot:
+            return None
         with closing(sqlite3.connect(self.db)) as conn, conn:
             return self._issue(conn, self.account(open_id), 8 * 3600)
 
@@ -120,7 +132,7 @@ def main():
     commands = p.add_subparsers(required=True, dest="command")
     setup = commands.add_parser("init")
     setup.add_argument("origin")
-    setup.add_argument("--mode", choices=["feishu","invite"], required=True)
+    setup.add_argument("--mode", choices=[*FEISHU_MODES, "invite"], required=True)
     commands.add_parser("invite").add_argument("name")
     commands.add_parser("revoke").add_argument("name", help="Home member name or Feishu open_id")
     args = p.parse_args()
@@ -128,9 +140,11 @@ def main():
     db = ROOT/"state"/"members.db"
     if args.command == "init":
         config = {"mode":args.mode, "origin":args.origin}
-        if args.mode == "feishu":
+        if args.mode in FEISHU_MODES:
             config.update(app_id=input("App ID: ").strip(), tenant_key=input("Tenant key: ").strip(),
                           app_secret=getpass.getpass("App Secret: ").strip())
+            if args.mode == "feishu-pilot":
+                config["pilot_open_id"] = input("Only permitted open_id for this app: ").strip()
         check(config)
         if config_file.exists() or db.exists():
             p.error("Already initialized. Reuse this deployment or create a separate directory.")

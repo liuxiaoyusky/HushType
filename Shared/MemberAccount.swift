@@ -5,11 +5,12 @@ import Security
 @MainActor
 enum MemberAccount {
     static let changed = Notification.Name("HushTypeMemberChanged")
+    static let enterprise = EnterprisePolicy(host:Bundle.main.object(forInfoDictionaryKey:"HushEnterpriseHost"))
     private static let flag = "memberAccessSelected"
     private static let query: [String:Any] = [
         kSecClass as String: kSecClassGenericPassword,
         kSecAttrService as String: (Bundle.main.bundleIdentifier ?? "org.example.hushtype") + ".membership",
-        kSecAttrAccount as String: "active-v1",
+        kSecAttrAccount as String: enterprise.keychainAccount,
         kSecAttrSynchronizable as String: false
     ]
     private static var cached: MemberProfile?
@@ -17,7 +18,7 @@ enum MemberAccount {
 
     // Keep this choice even after logout or expiry. Losing Keychain access must
     // never silently send a colleague's next utterance to a personal server.
-    static var selected: Bool { UserDefaults.standard.bool(forKey: flag) }
+    static var selected: Bool { enterprise.required || UserDefaults.standard.bool(forKey: flag) }
 
     static var current: MemberProfile? {
         guard selected else { return nil }
@@ -27,7 +28,7 @@ enum MemberAccount {
         var item: CFTypeRef?
         guard SecItemCopyMatching(q as CFDictionary, &item) == errSecSuccess,
               let data = item as? Data, let profile = try? JSONDecoder().decode(MemberProfile.self, from:data),
-              profile.valid else { return nil }
+              profile.valid, enterprise.allows(profile.origin, profile.method) else { return nil }
         remember(profile)
         return profile
     }
@@ -45,7 +46,7 @@ enum MemberAccount {
     }
 
     static func signIn(_ profile: MemberProfile) throws {
-        guard profile.valid, current == nil else { throw MemberError.failed }
+        guard profile.valid, enterprise.allows(profile.origin, profile.method), current == nil else { throw MemberError.failed }
         let data = try JSONEncoder().encode(profile)
         var item = query
         item[kSecAttrAccessible as String] = kSecAttrAccessibleWhenUnlockedThisDeviceOnly
@@ -55,17 +56,18 @@ enum MemberAccount {
             result = SecItemUpdate(query as CFDictionary, [kSecValueData as String:data] as CFDictionary)
         }
         guard result == errSecSuccess else { throw MemberError.keychain }
-        UserDefaults.standard.set(true, forKey:flag)
+        if !enterprise.required { UserDefaults.standard.set(true, forKey:flag) }
         remember(profile)
         NotificationCenter.default.post(name:changed, object:nil)
     }
 
     static func clear(usePersonal: Bool = false) throws {
+        guard !enterprise.required || !usePersonal else { throw MemberError.denied }
         let result = SecItemDelete(query as CFDictionary)
         guard result == errSecSuccess || result == errSecItemNotFound else { throw MemberError.keychain }
         expiry?.cancel()
         cached = nil
-        UserDefaults.standard.set(!usePersonal, forKey:flag)
+        if !enterprise.required { UserDefaults.standard.set(!usePersonal, forKey:flag) }
         NotificationCenter.default.post(name:changed, object:nil)
     }
 }

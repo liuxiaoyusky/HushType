@@ -37,6 +37,17 @@ struct MacAccessProbe {
         let again = try MemberProfile(origin:site, method:.feishu, account:state, token:state, lifetime:30)
         let another = try MemberProfile(origin:site, method:.feishu, account:ticket, token:state, lifetime:30)
         let otherSite = try MemberProfile(origin:second, method:.feishu, account:state, token:ticket, lifetime:45)
+        let managed = EnterprisePolicy(host:site.host)
+        let standard = EnterprisePolicy(host:nil)
+        precondition(managed.required && !standard.required)
+        precondition(managed.allows(site,.feishu) && !managed.allows(site,.invite))
+        precondition(!managed.allows(second,.feishu) && standard.allows(second,.invite))
+        precondition(managed.keychainAccount != standard.keychainAccount && standard.keychainAccount == "active-v1")
+        precondition(managed.keychainAccount != EnterprisePolicy(host:second.host).keychainAccount)
+        for invalid in ["", "http://voice.example.org", "voice.example.org/", "127.0.0.1", "$(MISSING)", true] as [Any] {
+            let broken = EnterprisePolicy(host:invalid)
+            precondition(broken.required && broken.site == nil && !broken.allows(site,.feishu))
+        }
         precondition(login.scope == again.scope && login.scope != another.scope && login.scope != otherSite.scope)
         let request = login.voiceRequest
         precondition(request.url!.absoluteString == "wss://voice.example.org/v1/dictate")

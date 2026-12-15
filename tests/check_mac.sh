@@ -20,7 +20,7 @@ case "${1-}" in
     shift
     exec .build/HUDProbe "$@" ;;
   input)
-    xcrun swiftc -swift-version 5 -parse-as-library Mac/InputTarget.swift Mac/TemporaryPaste.swift tests/MacInputProbe.swift -o .build/InputProbe
+    xcrun swiftc -swift-version 5 -parse-as-library Mac/InputTarget.swift Mac/TemporaryPaste.swift Mac/RecordingHUD.swift tests/MacInputProbe.swift -o .build/InputProbe
     exec .build/InputProbe ;;
   paste)
     xcrun swiftc -swift-version 5 -parse-as-library Mac/TemporaryPaste.swift tests/MacTemporaryPasteProbe.swift -o .build/TempProbe
@@ -30,12 +30,15 @@ case "${1-}" in
     test -d "$bundle/Contents/Resources/processing"
     probe="$(mktemp -d "$PWD/.build/fallback.XXXXXXXX")"
     cleanup_probe() {
-      rm -f "$probe/processing" "$probe/vendor" "$probe/verify"
+      rm -f "$probe/processing" "$probe/vendor" "$probe/runtime" "$probe/verify"
       rmdir "$probe"
     }
     trap cleanup_probe EXIT
     for dir in processing vendor; do ln -s "$bundle/Contents/Resources/$dir" "$probe/$dir"; done
-    xcrun swiftc -swift-version 5 -parse-as-library Shared/DictationSession.swift Shared/PCMRecorder.swift Mac/LocalSpeech.swift \
+    if test -d "$bundle/Contents/Resources/runtime"; then
+      ln -s "$bundle/Contents/Resources/runtime" "$probe/runtime"
+    fi
+    xcrun swiftc -swift-version 5 -parse-as-library Shared/DictationSession.swift Shared/PCMRecorder.swift Mac/VoiceModel.swift Mac/LocalSpeech.swift \
       tests/MacFallbackProbe.swift -o "$probe/verify"
     python3 - "$probe/verify" <<'PY'
 import os

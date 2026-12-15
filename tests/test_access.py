@@ -19,7 +19,7 @@ def challenge(proof):
     return base64.urlsafe_b64encode(hashlib.sha256(proof.encode()).digest()).decode().rstrip("=")
 
 
-class LoginTests(AioHTTPTestCase):
+class LoginFlow(AioHTTPTestCase):
     mode = "feishu"
 
     async def get_application(self):
@@ -27,8 +27,10 @@ class LoginTests(AioHTTPTestCase):
         self.addCleanup(self.temp.cleanup)
         self.path = Path(self.temp.name)
         self.config = {"origin": "https://voice.example.org", "mode": self.mode}
-        if self.mode == "feishu":
+        if self.mode in ("feishu", "feishu-pilot"):
             self.config.update(app_id="cli_test", tenant_key="our-tenant", app_secret=secrets.token_hex(24))
+        if self.mode == "feishu-pilot":
+            self.config["pilot_open_id"] = "ou_" + "a"*32
         self.store = access.Store(self.path/"state.db", self.config)
         return identity.create_app(self.config, self.store)
 
@@ -62,6 +64,8 @@ class LoginTests(AioHTTPTestCase):
     async def complete(self, payload):
         return await self.client.post("/v1/auth/feishu/complete", json=payload)
 
+
+class LoginTests(LoginFlow):
     async def test_tenant_and_per_account_sessions(self):
         async def login(tenant, user, status=200):
             with patch.object(identity, "user_info", AsyncMock(return_value={"tenant_key":tenant, "open_id":user})):
@@ -123,6 +127,41 @@ class LoginTests(AioHTTPTestCase):
             r = await self.complete(await self.ticket())
             self.assertEqual(r.status, 503)
             self.assertNotIn("sensitive", await r.text())
+
+
+class PilotTests(LoginFlow):
+    mode = "feishu-pilot"
+
+    async def test_only_verified_owner_can_dictate(self):
+        owner = self.config["pilot_open_id"]
+        other = "ou_" + "b"*32
+        for tenant, user in [("our-tenant", other), ("other-tenant", owner), ("our-tenant", None)]:
+            with patch.object(identity, "user_info", AsyncMock(return_value={"tenant_key":tenant, "open_id":user})):
+                t = await self.ticket()
+                r = await self.complete({**t, "tenant_key":"our-tenant", "open_id":owner})
+                self.assertEqual(r.status, 403)
+                self.assertNotIn(owner, await r.text())
+                self.assertEqual((await self.complete(t)).status, 401)
+        with patch.object(identity, "user_info", AsyncMock(return_value={"tenant_key":"our-tenant", "open_id":owner})):
+            r = await self.complete(await self.ticket())
+            self.assertEqual(r.status, 200)
+            result = await r.json()
+            self.assertEqual(access.Reader(self.store.db).role("Bearer "+result["token"]), self.store.account(owner))
+            self.assertNotIn(owner.encode(), self.store.db.read_bytes())
+        self.assertEqual((await self.client.post("/v1/auth/invite", json={})).status, 404)
+
+    async def test_pilot_cannot_be_silently_widened_or_reassigned(self):
+        base = {k:v for k,v in self.config.items() if k != "pilot_open_id"}
+        for value in ["", None, 123, "*", "ou_", "ou_123\n", ["ou_one"]]:
+            with self.assertRaises(ValueError):
+                access.check({**base, "pilot_open_id":value})
+        with self.assertRaises(ValueError):
+            access.check(base)
+        with self.assertRaises(ValueError):
+            access.check({**self.config, "mode":"feishu"})
+        for replacement in [{**base, "mode":"feishu"}, {**base, "pilot_open_id":"ou_"+"b"*32}]:
+            with self.assertRaises(ValueError):
+                access.Store(self.store.db, replacement)
 
 
 class FriendsTests(AioHTTPTestCase):
@@ -187,6 +226,21 @@ class MemberTests(AioHTTPTestCase):
             await ws.send_json({"type":"finish"})
             self.assertIn((await ws.receive(timeout=2)).type, [WSMsgType.CLOSE,WSMsgType.CLOSED])
             self.assertEqual((await self.client.get("/v1/status", headers=self.headers)).status,401)
+            await ws.close()
+
+    async def test_member_captions_never_request_or_apply_a_personal_draft(self):
+        with patch.object(gateway, "ready", AsyncMock(return_value=True)), \
+             patch.object(gateway.engine, "recognize", AsyncMock(return_value=("hush type", "en"))), \
+             patch.object(gateway.engine, "tidy", AsyncMock(return_value="Done.")) as edit:
+            ws = await self.client.ws_connect("/v1/dictate", headers=self.headers)
+            self.assertEqual(await ws.receive_json(), {"type":"ready"})
+            await ws.send_json({"type":"start","preview":True,"captions":True})
+            await ws.send_json({"type":"context","text":"HushType"})
+            await ws.send_bytes(b"\x01\x02"*4000)
+            await ws.send_json({"type":"finish"})
+            self.assertEqual(await ws.receive_json(), {"type":"transcript","text":"hush type"})
+            self.assertEqual(await ws.receive_json(), {"type":"final","text":"Done."})
+            self.assertNotIn("context", edit.call_args.kwargs)
             await ws.close()
 
     async def test_parallel_members_never_share_audio_or_results(self):
@@ -260,7 +314,7 @@ class HomeTests(AioHTTPTestCase):
             self.assertTrue((await r.json())["ready"])
             ws = await self.client.ws_connect("/v1/dictate", headers=self.headers)
             self.assertEqual((await ws.receive_json())["type"], "ready")
-            await ws.send_json({"type":"start","preview":True})
+            await ws.send_json({"type":"start","preview":True,"captions":True})
             for _ in range(25):
                 await ws.send_bytes(b"\x01\x02"*16000)
             await ws.send_json({"type":"finish"})

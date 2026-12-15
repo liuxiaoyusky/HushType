@@ -8,7 +8,7 @@ enum MemberError: LocalizedError {
         switch self {
         case .address: return "请输入完整的服务域名，例如 voice.example.org。请勿填写路径或端口。"
         case .failed: return "登录验证失败，请检查服务地址后重试。"
-        case .denied: return "此账号不属于允许登录的飞书企业，或未同意授权。"
+        case .denied: return "此飞书账号不在可用范围内，或未同意授权。"
         case .invalidInvite: return "邀请已过期、已使用或不正确，请向机主申请新邀请。"
         case .expired: return "登录已过期或被撤销，请重新连接。"
         case .unreachable: return "无法连接服务，请检查网络、域名和服务器配置。"
@@ -42,6 +42,29 @@ struct MemberOrigin: Codable {
     }
 
     var host: String { String(address.dropFirst(8)) }
+}
+
+/// A managed build stays locked even if its bundled hostname is malformed.
+struct EnterprisePolicy {
+    let required: Bool
+    let site: MemberOrigin?
+
+    init(host: Any?) {
+        required = host != nil
+        if let host = host as? String, let parsed = try? MemberOrigin(host), parsed.host == host {
+            site = parsed
+        } else {
+            site = nil
+        }
+    }
+
+    var keychainAccount: String {
+        required ? "enterprise:" + (site?.host ?? "invalid") : "active-v1"
+    }
+
+    func allows(_ origin: MemberOrigin, _ method: LoginMethod) -> Bool {
+        !required || (method == .feishu && site?.address == origin.address)
+    }
 }
 
 struct LoginProof {

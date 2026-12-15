@@ -9,6 +9,12 @@ private final class SilentTextView: NSTextView {
 
 // A chat editor can accept keystrokes without exposing a direct AX text setter.
 private final class TypingTextView: NSTextView {
+    var hidesCaret = false
+
+    override func accessibilitySelectedTextRange() -> NSRange {
+        hidesCaret ? NSRange(location: NSNotFound, length: 0) : super.accessibilitySelectedTextRange()
+    }
+
     override func accessibilityIsAttributeSettable(_ attribute: NSAccessibility.Attribute) -> Bool {
         attribute == .value || attribute == .selectedTextRange
     }
@@ -23,6 +29,21 @@ private final class TypingTextView: NSTextView {
 /// app's text or asks macOS for permission. Paste uses an isolated named board.
 @main @MainActor
 struct MacInputProbe {
+    static let list = """
+    下载页面优化建议
+
+    目前的问题
+    - 下载页面的信息太多。
+    - 连接 AI 助手是什么意思？
+
+    优化建议
+    1. 首次使用 Skill Hub 时安装更新工具。
+    2. 每次使用时自动检查新版本。
+    3. 一键复制提示词，确认后再更新。
+
+    核心诉求
+    用户不用手动下载。聽日再確認。Check the budget.
+    """
     static let sample = String(repeating: "明天下午四点半。聽日唔好改，keep it private.👋🏽", count: 32)
 
     static func main() async {
@@ -31,6 +52,17 @@ struct MacInputProbe {
             return
         }
         guard AXIsProcessTrusted() else { print("Needs an already trusted test host"); exit(2) }
+        let app = NSApplication.shared
+        app.setActivationPolicy(.accessory)
+        let hud = RecordingHUD(finish: {}, cancel: {}, reveal: {})
+        @MainActor func checkPanel(_ outcome: InputTarget.Insertion, expected: InputTarget.Insertion) throws {
+            guard outcome == expected else { throw Failure.write }
+            hud.show(.init(mode: .processing, status: "本机测试"))
+            hud.complete(sample, needsCopy: outcome.needsCopy)
+            let visible = app.windows.contains { $0 is NSPanel && $0.isVisible }
+            guard visible == (expected == .notInserted) else { throw Failure.panel }
+            hud.hide()
+        }
         let board = NSPasteboard.withUniqueName()
         defer { board.releaseGlobally() }
         board.clearContents()
@@ -61,21 +93,26 @@ struct MacInputProbe {
             }
             try await step(0)
             let first = try await capture()
-            guard await first.insert(sample, pasteboard: board, allowTemporaryPaste:false) else { throw Failure.write }
+            try checkPanel(await first.insert(sample, pasteboard: board, allowTemporaryPaste:false), expected: .confirmed)
             try await step(1)
             print("Passed: inserted into the selected range in a native text view")
+            try await step(16)
+            let multi = try await capture()
+            try checkPanel(await multi.insert(list, pasteboard: board, allowTemporaryPaste:false), expected: .confirmed)
+            try await step(17)
+            print("Passed: multiline native edit preserved all lines and surrounding text")
             let stale = try await capture()
             try await step(2)
-            guard await !stale.insert("wrong", pasteboard: board) else { throw Failure.unexpectedWrite }
+            try checkPanel(await stale.insert("wrong", pasteboard: board), expected: .notInserted)
             try await step(3)
             print("Passed: a changed cursor prevents insertion")
             let left = try await capture()
             try await step(4)
-            guard await !left.insert("wrong", pasteboard: board) else { throw Failure.unexpectedWrite }
+            guard await left.insert("wrong", pasteboard: board) == .notInserted else { throw Failure.unexpectedWrite }
             try await step(5)
             print("Passed: switching fields prevents insertion")
             let second = try await capture()
-            guard await second.insert(sample, pasteboard: board) else { throw Failure.write }
+            try checkPanel(await second.insert(sample, pasteboard: board), expected: .confirmed)
             try await step(6)
             print("Passed: inserted in an empty native text field")
             try await step(7)
@@ -85,28 +122,44 @@ struct MacInputProbe {
             try await step(8)
             try await Task.sleep(for: .milliseconds(400))
             let web = try await capture()
-            guard await !web.insert("test\n", pasteboard: board) else { throw Failure.unexpectedWrite }
-            guard await web.insert(sample, pasteboard: board, allowTemporaryPaste:false) else { throw Failure.write }
+            guard await web.insert("test\n", pasteboard: board) == .notInserted else { throw Failure.unexpectedWrite }
+            try checkPanel(await web.insert(sample, pasteboard: board, allowTemporaryPaste:false), expected: .confirmed)
             try await step(9)
             print("Passed: inserted once in a deeply nested WebKit contenteditable field")
+            let webList = try await capture()
+            let before = board.changeCount
+            guard await webList.insert(list, pasteboard: board, allowTemporaryPaste:false) == .notInserted,
+                  await webList.insert("bad\n\u{1b}action", pasteboard: board) == .notInserted,
+                  board.changeCount == before else { throw Failure.unexpectedWrite }
+            // The host intercepts Paste and reads the named board, not the system clipboard.
+            let delivered = await webList.insert(list, pasteboard: board)
+            guard delivered != .notInserted, board.string(forType:.string) == "prior" else {throw Failure.write}
+            try await step(18)
+            print("Passed: one multiline web paste, restored board, no Return")
             try await step(10)
             let silent = try await capture()
-            guard await !silent.insert(sample, pasteboard: board) else { throw Failure.falseSuccess }
+            try checkPanel(await silent.insert(sample, pasteboard: board), expected: .notInserted)
             try await step(11)
             print("Passed: an ignored accessibility write does not report success")
             try await step(12)
             let custom = try await capture()
             let revision = board.changeCount
-            guard await !custom.insert("disabled", pasteboard: board, allowTemporaryPaste:false),
+            guard await custom.insert("disabled", pasteboard: board, allowTemporaryPaste:false) == .notInserted,
                   board.changeCount == revision else { throw Failure.unexpectedWrite }
             print("Passed: disabling temporary paste leaves the clipboard untouched")
             let cancelled = Task { @MainActor in await custom.insert("cancelled", pasteboard: board) }
             cancelled.cancel()
-            guard await !cancelled.value, board.changeCount == revision else { throw Failure.unexpectedWrite }
-            guard await custom.insert("先确认，再发。", pasteboard: board),
-                  board.string(forType: .string) == "prior" else { throw Failure.write }
+            guard await cancelled.value == .notInserted, board.changeCount == revision else { throw Failure.unexpectedWrite }
+            try checkPanel(await custom.insert(list, pasteboard: board), expected: .confirmed)
+            guard board.string(forType: .string) == "prior" else { throw Failure.write }
             try await step(13)
             print("Passed: custom editor received one paste and the original clipboard was restored")
+            try await step(14)
+            let opaque = try await capture()
+            try checkPanel(await opaque.insert("测试。", pasteboard: board), expected: .sent)
+            guard board.string(forType: .string) == "prior" else { throw Failure.write }
+            try await step(15)
+            print("Passed: paste without an exposed caret inserted once, no copy card or false confirmation")
             try commands.fileHandleForWriting.close()
             child.waitUntilExit()
         } catch {
@@ -116,7 +169,7 @@ struct MacInputProbe {
         }
     }
 
-    enum Failure: Error { case field, focus, unavailable, write, unexpectedWrite, secure, falseSuccess }
+    enum Failure: Error { case field, focus, unavailable, write, unexpectedWrite, secure, panel }
 
     static func showField() {
         let app = NSApplication.shared
@@ -135,11 +188,19 @@ struct MacInputProbe {
         let custom = TypingTextView(frame: area.frame)
         let board = NSPasteboard(name: .init(CommandLine.arguments[2]))
         var pasteCount = 0
+        var returnCount = 0
+        let config = WKWebViewConfiguration()
+        config.websiteDataStore = .nonPersistent()
+        let web = WKWebView(frame: NSRect(x: 16, y: 178, width: 398, height: 62), configuration: config)
         let monitor = NSEvent.addLocalMonitorForEvents(matching: .keyDown) { event in
+            if event.keyCode == 36 || event.keyCode == 76 { returnCount += 1; return nil }
             guard event.keyCode == 9, event.modifierFlags.contains(.command) else { return event }
             pasteCount += 1
             if window.firstResponder === custom, let value = board.string(forType: .string) {
                 custom.insertText(value, replacementRange: custom.selectedRange())
+            } else if let value = board.string(forType: .string) {
+                web.callAsyncJavaScript("document.execCommand('insertText', false, value)",
+                                        arguments: ["value":value], in: nil, in: .page, completionHandler: nil)
             }
             return nil
         }
@@ -147,9 +208,6 @@ struct MacInputProbe {
         window.contentView?.addSubview(area)
         window.contentView?.addSubview(field)
         window.contentView?.addSubview(password)
-        let config = WKWebViewConfiguration()
-        config.websiteDataStore = .nonPersistent()
-        let web = WKWebView(frame: NSRect(x: 16, y: 178, width: 398, height: 62), configuration: config)
         window.contentView?.addSubview(web)
         // Paseo's composer has dozens of AXGroup parents before AXWebArea.
         let groups = String(repeating: "<div role='group'>", count: 64)
@@ -187,7 +245,21 @@ struct MacInputProbe {
                 case 12:
                     window.contentView?.addSubview(custom)
                     reply(window.makeFirstResponder(custom))
-                case 13: reply(pasteCount == 1 && custom.string == "先确认，再发。")
+                case 13: reply(pasteCount == 2 && custom.string == list && returnCount == 0)
+                case 14: custom.hidesCaret = true; reply(true)
+                case 15: reply(pasteCount == 3 && custom.string == list+"测试。" && returnCount == 0)
+                case 16:
+                    area.setSelectedRange(NSRange(location: 1, length: sample.utf16.count))
+                    reply(true)
+                case 17:
+                    let ok = area.string == "A"+list+"B" && pasteCount == 0 && returnCount == 0
+                    area.string = "A"+sample+"B"
+                    area.setSelectedRange(NSRange(location: sample.utf16.count+1, length: 0))
+                    reply(ok)
+                case 18:
+                    web.evaluateJavaScript("document.getElementById('input').innerText") { result,_ in
+                        reply(result as? String == sample+list && pasteCount == 1 && returnCount == 0)
+                    }
                 default: reply(false)
                 }
             }

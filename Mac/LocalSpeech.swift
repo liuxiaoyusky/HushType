@@ -5,6 +5,11 @@ import Foundation
 @MainActor
 final class LocalSpeech {
     static let shared = LocalSpeech()
+    static var bundledPython: URL? {
+        guard let url = Bundle.main.resourceURL?.appendingPathComponent("runtime/bin/python3.12"),
+              FileManager.default.isExecutableFile(atPath: url.path) else { return nil }
+        return url
+    }
     private var worker: Process?
     private var input: Pipe?
     private var output: Pipe?
@@ -14,7 +19,7 @@ final class LocalSpeech {
         expiry?.cancel()
         if worker?.isRunning == true { return }
         let home = FileManager.default.homeDirectoryForCurrentUser
-        let runtime = home.appendingPathComponent("Library/Application Support/HushType/SenseVoiceSmall/bin/python")
+        let runtime = Self.bundledPython ?? home.appendingPathComponent("Library/Application Support/HushType/SenseVoiceSmall/bin/python")
         guard FileManager.default.isExecutableFile(atPath: runtime.path),
               let script = Bundle.main.url(forResource: "offline", withExtension: "py", subdirectory: "processing")
         else { return }
@@ -26,6 +31,9 @@ final class LocalSpeech {
         process.standardOutput = stdout
         process.standardError = FileHandle.nullDevice
         process.environment = ["HOME":home.path, "PATH":"/opt/homebrew/bin:/usr/bin:/bin", "LANG":"en_US.UTF-8"]
+        if Self.bundledPython != nil {
+            process.environment?["HUSH_MODEL_DIR"] = VoiceModel.directory.path
+        }
         process.currentDirectoryURL = home
         do {
             try process.run()

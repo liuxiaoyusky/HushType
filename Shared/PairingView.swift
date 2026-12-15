@@ -3,6 +3,7 @@ import SwiftUI
 @MainActor
 struct PairingView: View {
     @Environment(\.dismiss) private var dismiss
+    private let enterprise = MemberAccount.enterprise
     @State private var member = MemberAccount.current
     @State private var memberMode = MemberAccount.selected
     @State private var method: LoginMethod? = MemberAccount.selected || PinnedTransport.certificate == nil ? .feishu : nil
@@ -17,9 +18,9 @@ struct PairingView: View {
         VStack(alignment:.leading, spacing:20) {
             HStack(spacing:10) {
                 Image(systemName:"lock.shield.fill").foregroundStyle(.teal).font(.title2)
-                Text("账号与连接").font(.title2.bold())
+                Text(enterprise.required ? "轻声 · 企业版" : "账号与连接").font(.title2.bold())
                 Spacer()
-                Button("完成") { dismiss() }.disabled(busy)
+                Button(enterprise.required && member == nil ? "稍后" : "完成") { dismiss() }.disabled(busy)
             }
             #if os(macOS)
             content
@@ -61,9 +62,31 @@ struct PairingView: View {
                     Spacer()
                     Button("退出登录", role:.destructive) { signOut(member) }
                 }.disabled(busy)
+            } else if enterprise.required {
+                if let site = enterprise.site {
+                    VStack(alignment:.leading, spacing:7) {
+                        Text("使用公司飞书账号登录").font(.headline)
+                        Text(site.host).font(.callout).textSelection(.enabled)
+                    }
+                    Text("飞书只用于验证身份。听写时，录音会加密传到上面的企业服务。")
+                        .font(.callout).foregroundStyle(.secondary)
+                    Button { signIn(.feishu) } label: {
+                        Label("使用飞书登录", systemImage:"building.2").frame(maxWidth:.infinity)
+                    }
+                    .buttonStyle(.borderedProminent).controlSize(.large).disabled(busy)
+                } else {
+                    Text("企业服务地址配置有误，请联系管理员。").foregroundStyle(.secondary)
+                }
             } else {
                 Picker("连接方式", selection:$method) {
-                    Text("个人配对").tag(LoginMethod?.none)
+                    if PinnedTransport.certificate != nil {
+                        Text("个人配对").tag(LoginMethod?.none)
+                    }
+                    #if os(macOS)
+                    if PinnedTransport.certificate == nil {
+                        Text("本机听写").tag(LoginMethod?.none)
+                    }
+                    #endif
                     Text("飞书登录").tag(LoginMethod?.some(.feishu))
                     Text("好友邀请").tag(LoginMethod?.some(.invite))
                 }
@@ -95,11 +118,13 @@ struct PairingView: View {
                     .buttonStyle(.borderedProminent).controlSize(.large)
                     .disabled(busy || address.isEmpty || (method == .invite && invitation.isEmpty))
                 } else if memberMode {
-                    Text("切换后会恢复本设备的个人配对和本机历史。")
+                    Text(PinnedTransport.certificate == nil ? "切换后使用本机模型，恢复本机听写历史。" : "切换后会恢复本设备的个人配对和本机历史。")
                     Button("切换到个人模式") {
                         do { try MemberAccount.clear(usePersonal:true) }
                         catch { message = MemberError.keychain.localizedDescription }
                     }.buttonStyle(.borderedProminent).disabled(busy)
+                } else if PinnedTransport.certificate == nil {
+                    Text("在设置中下载本机听写模型后，即可离线使用，无需登录。")
                 } else {
                     PersonalPairing(busy:$busy)
                 }
@@ -124,7 +149,8 @@ struct PairingView: View {
 
     private func signIn(_ method: LoginMethod) {
         run {
-            let site = try MemberOrigin(address)
+            let site = try enterprise.site ?? MemberOrigin(address)
+            guard enterprise.allows(site, method) else { throw MemberError.denied }
             let profile = try await MemberTransport(site).login(method, invitation:invitation, openBrowser:browser.open)
             do {
                 try Task.checkCancellation()

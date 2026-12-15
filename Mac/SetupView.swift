@@ -29,11 +29,62 @@ final class SetupModel: ObservableObject {
     var showHistory: () -> Void = {}
     var tryVoice: () -> Void = {}
 
+    @Published var modelReady = LocalSpeech.bundledPython == nil
+    @Published var modelProgress: Double?
+    @Published var modelMessage = "首次下载约 240 MB，之后可离线使用"
+    @Published var modelFailed = false
+    var needsModel: Bool { !modelReady && !paired && !MemberAccount.selected }
+    private var checking = false
+
+    func checkModel() {
+        guard !checking, !modelReady, modelProgress == nil, !modelFailed else { return }
+        checking = true
+        Task {
+            let valid = await Task.detached {
+                VoiceModel.files.allSatisfy { file in
+                    (try? VoiceModel.verified(VoiceModel.directory.appendingPathComponent(file.name), file:file)) == true
+                }
+            }.value
+            if valid { modelReady = true }
+            checking = false
+        }
+    }
+
+    func installModel() {
+        guard modelProgress == nil else { return }
+        modelProgress = 0
+        Task {
+            defer { modelProgress = nil }
+            do {
+                let total = VoiceModel.files.reduce(0) { $0 + $1.size }
+                var done = 0
+                for file in VoiceModel.files {
+                    let previous = done
+                    try await VoiceModel.install(file, in: VoiceModel.directory) { bytes in
+                        await MainActor.run {
+                            self.modelProgress = Double(previous + bytes) / Double(total)
+                            self.modelMessage = previous + bytes == total ? "正在校验文件…" :
+                                "已下载 \((previous + bytes) / 1_000_000) MB，共约 240 MB"
+                        }
+                    }
+                    done += file.size
+                }
+                modelReady = true
+                modelFailed = false
+            } catch {
+                modelFailed = true
+                modelMessage = (error as? URLError)?.code == .cannotDecodeContentData ?
+                    "校验未通过，请重新下载" : "下载中断，请检查网络和磁盘空间后重试"
+            }
+        }
+    }
+
     func refresh() {
         microphone = AVCaptureDevice.authorizationStatus(for: .audio)
         accessibility = AXIsProcessTrusted()
         paired = Pairing.isConfigured
         if let member = MemberAccount.current { connectionLabel = member.method.rawValue + " · " + member.origin.host }
+        else if MemberAccount.enterprise.required { connectionLabel = "请使用公司飞书账号登录" }
         else if MemberAccount.selected { connectionLabel = "已退出或登录过期，请重新连接" }
         else { connectionLabel = paired ? "个人配对 · 支持本机备用" : "本机识别 · 可登录飞书或接受好友邀请" }
     }
@@ -73,7 +124,7 @@ struct SetupView: View {
                     .background(Color(red: 0.70, green: 0.91, blue: 0.83), in: RoundedRectangle(cornerRadius: 14))
                     .accessibilityHidden(true)
                 VStack(alignment: .leading, spacing: 3) {
-                    Text("轻声").font(.system(size: 25, weight: .semibold))
+                    Text(MemberAccount.enterprise.required ? "轻声 · 企业版" : "轻声").font(.system(size: 25, weight: .semibold))
                     Text("普通话、粤语和英语听写").foregroundStyle(.secondary)
                 }
                 Spacer()
@@ -85,10 +136,24 @@ struct SetupView: View {
                 .controlSize(.large)
                 .buttonStyle(.borderedProminent)
                 .tint(Color(red: 0.13, green: 0.36, blue: 0.30))
-                .disabled(model.microphone != .authorized || model.busy)
+                .disabled(model.microphone != .authorized || model.busy || model.needsModel)
             }
 
             VStack(spacing: 0) {
+                if LocalSpeech.bundledPython != nil && !MemberAccount.enterprise.required {
+                    if let progress = model.modelProgress {
+                        VStack(alignment: .leading, spacing: 5) {
+                            Text(model.modelMessage).font(.callout)
+                            ProgressView(value: progress).accessibilityLabel("离线模型下载进度")
+                        }.padding(.vertical, 11)
+                    } else {
+                        setupRow(icon: "arrow.down.circle", title: "本机听写模型",
+                                 detail: model.modelReady ? "已就绪 · 可离线听写" : model.modelMessage,
+                                 button: model.modelReady ? nil : (model.modelFailed ? "重试" : "下载"),
+                                 action: model.installModel)
+                    }
+                    Divider().padding(.leading, 36)
+                }
                 setupRow(
                     icon: "mic", title: "麦克风",
                     detail: model.microphone == .authorized ? "已允许 · 只在你开始听写后录音" : "开始听写前需要授权",
@@ -105,7 +170,7 @@ struct SetupView: View {
                 setupRow(
                     icon: "link", title: "账号与连接",
                     detail: model.connectionLabel,
-                    button: model.paired ? "管理" : "登录或配对"
+                    button: model.paired ? "管理" : (MemberAccount.enterprise.required ? "飞书登录" : (PinnedTransport.certificate == nil ? "连接服务" : "登录或配对"))
                 ) {
                     model.showingPairing = true
                 }
@@ -142,7 +207,7 @@ struct SetupView: View {
         }
         .padding(26)
         .frame(width: 496)
-        .onAppear { model.refresh() }
+        .onAppear { model.refresh(); model.checkModel() }
         .onReceive(NotificationCenter.default.publisher(for: NSApplication.didBecomeActiveNotification)) { _ in
             model.refresh()
         }

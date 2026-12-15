@@ -9,15 +9,21 @@ async def main():
     async def listen(request):
         ws = web.WebSocketResponse()
         await ws.prepare(request)
-        await ws.send_json({"type":"ready"})
+        supported = len(seen) == 2
+        await ws.send_json({"type":"ready","draftContext":True} if supported else {"type":"ready"})
         start = await ws.receive_json()
         seen.append(start)
         assert await ws.receive_bytes() == b"\x01"*3200
+        if supported:
+            assert await ws.receive_json() == {"type":"context", "text":'Example "term"'}
+            await ws.send_json({"type":"transcript","text":"premature"})
         if start.get("preview"):
             await ws.send_json({"type":"partial","text":"draft"})
         assert await ws.receive_json() == {"type":"finish"}
         if start.get("preview"):
             await ws.send_json({"type":"partial","text":"late"})
+        if supported:
+            await ws.send_json({"type":"transcript","text":"complete"})
         await ws.send_json({"type":"final","text":"Final."})
         await ws.close()
         return ws
@@ -32,7 +38,9 @@ async def main():
             if process.returncode is None:
                 process.kill()
                 await process.wait()
-    assert seen == [{"type":"start","preview":True},{"type":"start"}]
+    assert seen == [{"type":"start","preview":True},{"type":"start"}] + [
+        {"type":"start","preview":True,"captions":True}
+    ]*2
 
 
 if __name__ == "__main__":

@@ -19,7 +19,10 @@ def main():
     options = argparse.ArgumentParser(description=__doc__)
     options.add_argument("--bundle-id", required=True, help="App ID, e.g. org.example.hushtype")
     options.add_argument("--team", required=True, help="Apple development team ID")
-    options.add_argument("--host", help="Private pairing hostname. Omit for local-only, Feishu or invitation access.")
+    hosts = options.add_mutually_exclusive_group()
+    hosts.add_argument("--host", help="Private pairing hostname. Omit for local-only, Feishu or invitation access.")
+    hosts.add_argument("--enterprise-host", help="Lock both apps to Feishu login at this HTTPS hostname.")
+    hosts.add_argument("--public-release", action="store_true", help="Build without private pairing or ATS exceptions")
     args = options.parse_args()
     if not is_domain(args.bundle_id.lower()) or args.bundle_id.lower() == BUNDLE:
         options.error("use your own reverse-DNS bundle identifier")
@@ -34,6 +37,24 @@ def main():
     spec = spec.replace(BUNDLE, args.bundle_id).replace('DEVELOPMENT_TEAM: ""', "DEVELOPMENT_TEAM: " + '"' + args.team + '"')
     if args.host:
         spec = spec.replace(HOST, args.host)
+    if args.public_release:
+        if (ROOT / "Resources/public.cer").exists():
+            options.error("release must not contain a private pairing certificate")
+        spec, count = re.subn(r"^        HushHost: .*?^        NSLocalNetworkUsageDescription:[^\n]*\n",
+                              "", spec, flags=re.MULTILINE | re.DOTALL)
+        if count != 2 or HOST in spec:
+            options.error("unexpected public pairing configuration")
+    if args.enterprise_host is not None:
+        host = args.enterprise_host
+        if not is_domain(host) or host.endswith(".invalid") or not re.fullmatch(r"[a-z]{2,63}", host.split(".")[-1]):
+            options.error("expected a lowercase enterprise DNS hostname without a scheme, port or path")
+        if (ROOT / "Resources/public.cer").exists():
+            options.error("use a clean checkout without the private pairing certificate for enterprise builds")
+        # Replace both private connection blocks, including their ATS exceptions.
+        spec, count = re.subn(r"^        HushHost: .*?^        NSLocalNetworkUsageDescription:[^\n]*",
+                              f'        HushEnterpriseHost: "{host}"', spec, flags=re.MULTILINE | re.DOTALL)
+        if count != 2 or HOST in spec:
+            options.error("expected one private connection block for each host app")
     (ROOT / "project.local.yml").write_text(spec)
     print("Created project.local.yml. Run: xcodegen generate --spec project.local.yml")
 

@@ -27,7 +27,6 @@ final class HushTypeDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate, N
     private var locatingInput: Task<Void, Never>?
     private var processing: Task<Void, Never>?
     private var recordingDeadline: Task<Void, Never>?
-    private var feedbackDismissal: Task<Void, Never>?
     private var statusItem: NSStatusItem?
     private var setupWindow: NSWindow?
     private var resultWindow: NSWindow?
@@ -55,6 +54,7 @@ final class HushTypeDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate, N
 
     func applicationDidFinishLaunching(_ notification: Notification) {
         NSApp.setActivationPolicy(.accessory)
+        setup.checkModel()
         setup.shortcutAvailable = shortcuts.install()
         setup.reinsertAvailable = shortcuts.canReinsert
         setup.functionKeyAvailable = shortcuts.installFunctionKey()
@@ -79,7 +79,9 @@ final class HushTypeDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate, N
         NotificationCenter.default.addObserver(self, selector: #selector(accountChanged(_:)),
                                                name: MemberAccount.changed, object: nil)
 
-        if !UserDefaults.standard.bool(forKey: "hasOpenedHushTypeSetup") {
+        if MemberAccount.enterprise.required && MemberAccount.current == nil {
+            DispatchQueue.main.async { [weak self] in self?.openPairing() }
+        } else if !UserDefaults.standard.bool(forKey: "hasOpenedHushTypeSetup") {
             DispatchQueue.main.async { [weak self] in self?.openSetup() }
         }
     }
@@ -101,7 +103,9 @@ final class HushTypeDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate, N
         setup.functionKeyAvailable = shortcuts.installFunctionKey()
         let shortcut = setup.shortcutLabel.isEmpty ? "" : "   " + setup.shortcutLabel
         menu.removeAllItems()
-        if utterance == nil {
+        if MemberAccount.enterprise.required && MemberAccount.current == nil {
+            menu.addItem(menuItem("使用飞书登录…", #selector(openPairing)))
+        } else if utterance == nil {
             let title = "开始听写" + shortcut
             menu.addItem(menuItem(title, #selector(toggle)))
         } else if processing == nil {
@@ -145,7 +149,7 @@ final class HushTypeDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate, N
         generation = UUID()
         recentID = nil
         setup.refresh()
-        guard setup.microphone == .authorized else {
+        guard setup.microphone == .authorized, !setup.needsModel else {
             openSetup()
             return
         }
@@ -168,7 +172,6 @@ final class HushTypeDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate, N
             return
         }
 
-        feedbackDismissal?.cancel()
         resultWindow?.close()
         let id = UUID()
         let recorder = PCMRecorder()
@@ -268,18 +271,16 @@ final class HushTypeDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate, N
             return
         }
         let destination = target?.canInsert() == true ? target : nil
-        let inserted = await destination?.insert(result, allowTemporaryPaste:setup.allowTemporaryPaste) == true
+        let outcome = await destination?.insert(result, allowTemporaryPaste:setup.allowTemporaryPaste) ?? .notInserted
         guard utterance?.id == id else { return }
         clearUtterance()
-        var feedback = RecordingHUD.Content.completed(result, inserted: inserted, preview: recording.preview,
-                                                      attempted: destination != nil)
+        var status = recording.preview ? "试音结果" : "请检查输入框，未确认填入"
         if !recording.preview && destination == nil {
-            if !setup.accessibility { feedback.status = "未授权辅助功能，可点复制" }
-            else if recording.target != nil || target != nil { feedback.status = "输入位置已变，未填入" }
-            else { feedback.status = "未找到可用输入框，点复制即可使用" }
+            if !setup.accessibility { status = "未授权辅助功能，可点复制" }
+            else if recording.target != nil || target != nil { status = "输入位置已变，未填入" }
+            else { status = "未找到输入框" }
         }
-        hud.show(feedback)
-        if inserted { scheduleFeedbackDismissal() }
+        hud.complete(result, needsCopy: outcome.needsCopy, status: status)
         guard !recording.preview, let history else { return }
         let current = generation
         do {
@@ -288,10 +289,9 @@ final class HushTypeDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate, N
             recentID = saved.id
             setup.historyRevision += 1
         } catch {
-            guard generation == current, utterance == nil, hud.content.hasResult, hud.content.result == result else { return }
-            feedbackDismissal?.cancel()
-            hud.show(.init(mode: .result, status: inserted ? "已填入 · 历史保存失败" : "历史保存失败，请复制本次结果",
-                           result: result))
+            guard generation == current, utterance == nil, outcome != .confirmed,
+                  outcome == .sent || hud.content.result == result else { return }
+            hud.complete(result, needsCopy: true, status: "历史保存失败，请检查输入框")
         }
     }
 
@@ -299,7 +299,6 @@ final class HushTypeDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate, N
         guard utterance == nil, locatingInput == nil, reinserting == nil, !setup.showingPairing,
               !MemberAccount.selected || MemberAccount.current != nil else { return }
         guard let id = recentID else { showIssue("本次没有可补填的听写。"); return }
-        feedbackDismissal?.cancel()
         reinserting = Task { [weak self] in
             guard let self else { return }
             defer { self.reinserting = nil }
@@ -316,10 +315,9 @@ final class HushTypeDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate, N
                 self.showIssue("上一句已删除或无法读取。")
                 return
             }
-            let inserted = await target.insert(entry.text, allowTemporaryPaste:self.setup.allowTemporaryPaste)
+            let outcome = await target.insert(entry.text, allowTemporaryPaste:self.setup.allowTemporaryPaste)
             guard !Task.isCancelled, self.recentID == id else { return }
-            self.hud.show(.completed(entry.text, inserted:inserted))
-            if inserted { self.scheduleFeedbackDismissal() }
+            self.hud.complete(entry.text, needsCopy: outcome.needsCopy)
         }
     }
 
@@ -344,7 +342,6 @@ final class HushTypeDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate, N
     @objc private func dismiss() {
         locatingInput?.cancel()
         locatingInput = nil
-        feedbackDismissal?.cancel()
         discardUtterance()
         hud.hide()
     }
@@ -369,21 +366,6 @@ final class HushTypeDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate, N
 
     private func showIssue(_ status: String) {
         hud.show(.init(mode: .issue, status: status))
-        scheduleFeedbackDismissal()
-    }
-
-    private func scheduleFeedbackDismissal() {
-        feedbackDismissal?.cancel()
-        feedbackDismissal = Task { [weak self] in
-            try? await Task.sleep(for: .seconds(8))
-            guard !Task.isCancelled else { return }
-            if self?.hud.content.hasResult == true {
-                self?.hud.hide(keepResult: true)
-                try? await Task.sleep(for: .seconds(52))
-                guard !Task.isCancelled else { return }
-            }
-            self?.hud.hide()
-        }
     }
 
     private func updateMenuIcon() {
@@ -398,7 +380,8 @@ final class HushTypeDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate, N
     }
 
     func applicationShouldHandleReopen(_ sender: NSApplication, hasVisibleWindows flag: Bool) -> Bool {
-        if hud.content.hasResult || resultWindow != nil { showResult() }
+        if MemberAccount.enterprise.required && MemberAccount.current == nil { openPairing() }
+        else if hud.content.hasResult || resultWindow != nil { showResult() }
         else { openSetup() }
         return true
     }
@@ -448,7 +431,6 @@ final class HushTypeDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate, N
     @objc private func showResult() {
         if resultWindow == nil {
             guard hud.content.hasResult else { return }
-            feedbackDismissal?.cancel()
             let window = NSWindow(
                 contentRect: NSRect(x: 0, y: 0, width: 480, height: 300),
                 styleMask: [.titled, .closable, .resizable], backing: .buffered, defer: false

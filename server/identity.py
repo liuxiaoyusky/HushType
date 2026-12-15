@@ -12,7 +12,7 @@ from time import monotonic
 from urllib.parse import urlencode
 
 from aiohttp import ClientError, ClientSession, ClientTimeout, DummyCookieJar, web
-from .access import HEX, Store, check
+from .access import FEISHU_MODES, HEX, Store, check
 
 CALLBACK = "/v1/auth/feishu/callback"
 TOKEN = "https://accounts.feishu.cn/oauth/v3/token"
@@ -71,7 +71,7 @@ async def body(request):
 
 def create_app(config, store):
     check(config)
-    if store.mode != config["mode"]:
+    if store.mode != config["mode"] or store.pilot != config.get("pilot_open_id"):
         raise ValueError("Mismatched access mode")
     app = web.Application(client_max_size=2048, middlewares=[protect])
     # A single process, bounded memory, no authorization codes on disk.
@@ -129,7 +129,10 @@ def create_app(config, store):
         user = info.get("open_id")
         if info.get("tenant_key") != config["tenant_key"] or not isinstance(user, str) or not user.strip():
             raise web.HTTPForbidden()
-        return web.json_response(store.feishu(user))
+        session = store.feishu(user)
+        if not session:
+            raise web.HTTPForbidden()
+        return web.json_response(session)
 
     async def invite(request):
         session = store.accept((await body(request)).get("code"))
@@ -144,7 +147,7 @@ def create_app(config, store):
         store.logout(bearer[7:])
         return web.json_response({"ok":True})
 
-    if config["mode"] == "feishu":
+    if config["mode"] in FEISHU_MODES:
         app.add_routes([web.post("/v1/auth/feishu/start", start), web.get(CALLBACK, callback, allow_head=False),
                         web.post("/v1/auth/feishu/complete", complete)])
     else:

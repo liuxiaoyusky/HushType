@@ -5,6 +5,36 @@ import XCTest
 
 @MainActor
 final class MemberTests: XCTestCase {
+    func testManagedLoginStaysOnCompanyService() throws {
+        guard Bundle.main.bundleIdentifier == "org.example.hushtype.testcorp",
+              MemberAccount.enterprise.site?.host == "voice.example.org" else {
+            throw XCTSkip("Requires the isolated managed simulator build")
+        }
+        XCTAssertTrue(MemberAccount.selected)
+        XCTAssertFalse(Pairing.isConfigured)
+        XCTAssertNil(Pairing.connection())
+        XCTAssertThrowsError(try MemberAccount.clear(usePersonal:true))
+        let previous = UserDefaults.standard.bool(forKey:"memberAccessSelected")
+        func profile(_ host: String, _ method: LoginMethod) throws -> MemberProfile {
+            try MemberProfile(origin:MemberOrigin(host), method:method, account:String(repeating:"1",count:64),
+                              token:String(repeating:"2",count:64), lifetime:60)
+        }
+        XCTAssertThrowsError(try MemberAccount.signIn(profile("other.example.org", .feishu)))
+        XCTAssertThrowsError(try MemberAccount.signIn(profile("voice.example.org", .invite)))
+        try MemberAccount.signIn(profile("voice.example.org", .feishu))
+        defer { try? MemberAccount.clear() }
+        let (session, request) = try XCTUnwrap(Pairing.connection())
+        session.invalidateAndCancel()
+        XCTAssertEqual(request.url?.absoluteString, "wss://voice.example.org/v1/dictate")
+        XCTAssertThrowsError(try MemberAccount.clear(usePersonal:true))
+        XCTAssertTrue(Pairing.isConfigured)
+        Pairing.rejected(request)
+        XCTAssertTrue(MemberAccount.selected)
+        XCTAssertFalse(Pairing.isConfigured)
+        XCTAssertNil(Pairing.connection())
+        XCTAssertEqual(UserDefaults.standard.bool(forKey:"memberAccessSelected"), previous)
+    }
+
     func testLogoutAndSwitchDiscardKeyboardDelivery() throws {
         guard !Pairing.isConfigured, !MemberAccount.selected,
               Bundle.main.bundleIdentifier == "org.example.hushtype" else {

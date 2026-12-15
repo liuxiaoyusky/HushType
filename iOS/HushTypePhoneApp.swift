@@ -6,6 +6,8 @@ struct HushTypePhoneApp: App {
     @Environment(\.scenePhase) private var scenePhase
     @StateObject private var dictation = PhoneDictation()
 
+    init() { ListeningActivity.clearPreviousSessions() }
+
     var body: some Scene {
         WindowGroup {
             PhoneHome(dictation: dictation)
@@ -18,6 +20,12 @@ struct HushTypePhoneApp: App {
                 }
                 .onReceive(NotificationCenter.default.publisher(for: AVAudioSession.mediaServicesWereResetNotification)) { _ in
                     dictation.audioInterrupted()
+                }
+                .onReceive(NotificationCenter.default.publisher(for: UIApplication.protectedDataWillBecomeUnavailableNotification)) { _ in
+                    dictation.cancel()
+                }
+                .onReceive(NotificationCenter.default.publisher(for: AVAudioApplication.inputMuteStateChangeNotification)) { _ in
+                    dictation.muteChanged()
                 }
         }
     }
@@ -46,11 +54,25 @@ private struct PhoneHome: View {
     var body: some View {
         ScrollView {
             VStack(alignment: .leading, spacing: 24) {
-                header
-                listeningCard
-                pairingRow
-                practice
-                instructions
+                if dictation.keyboardJob && dictation.shouldReturnToKeyboard {
+                    handoff
+                } else {
+                    header
+                    listeningCard
+                    pairingRow
+                    if dictation.paired && !MemberAccount.selected {
+                        Toggle(isOn: $dictation.useDraftContext) {
+                            VStack(alignment: .leading, spacing: 4) {
+                                Text("参考光标前的草稿").font(.subheadline.weight(.semibold))
+                                Text("仅在听写时，将本行光标前最多 80 个字加密发给你的配对服务，帮助识别术语和整理语气。用完即丢弃。")
+                                    .font(.footnote).foregroundStyle(.secondary)
+                            }
+                        }
+                        .disabled(dictation.keyboardJob)
+                        .accessibilityIdentifier("Hush.DraftContext")
+                    }
+                    instructions
+                }
             }
             .frame(maxWidth: 480)
             .padding(.horizontal, 22)
@@ -74,11 +96,58 @@ private struct PhoneHome: View {
                 sampleField = ""
             }
         }
+        .onChange(of: fieldFocused) { _, focused in
+            dictation.practiceFocused = focused && scenePhase == .active
+        }
+    }
+
+    private var handoff: some View {
+        VStack(alignment: .leading, spacing: 16) {
+            let ready = dictation.stage == .returning
+            Image(systemName: ready ? "arrow.up.left" : "mic.slash")
+                .font(.system(size: 36, weight: .medium))
+                .foregroundStyle(accent)
+                .accessibilityHidden(true)
+            Text(ready ? "返回聊天框再说" : "正在准备麦克风")
+                .font(.largeTitle.bold())
+                .accessibilityAddTraits(.isHeader)
+            Text(ready ? "点屏幕左上角回到原 App。键盘显示「正在听」就直接说，不用再点麦克风。" : "接通后请回到原来的输入框。这里不用说话。")
+                .foregroundStyle(.secondary)
+            if ready {
+                Text(dictation.isWaitingMuted ? "当前已静音" : "尚未开始识别")
+                    .font(.subheadline.weight(.medium))
+                    .foregroundStyle(accent)
+                if dictation.isWaitingMuted {
+                    Divider().padding(.top, 8)
+                    Text("连续听写").font(.headline)
+                    Picker("连续听写", selection: $dictation.standbyDuration) {
+                        ForEach(StandbyDuration.allCases, id: \.self) { duration in
+                            Text(duration.title).tag(duration)
+                        }
+                    }
+                    .pickerStyle(.segmented)
+                    .accessibilityIdentifier("Hush.ReturnDuration")
+                    Text(dictation.standbyDuration == .off
+                         ? "选一个待命时长，下次点麦就能留在聊天框。待命时静音，橙点可能保留。"
+                         : "下一句直接在键盘点麦。空闲 \(dictation.standbyDuration.title) 后关闭，待命时静音，橙点可能保留。")
+                        .font(.footnote)
+                        .foregroundStyle(.secondary)
+                } else {
+                    Text("系统暂时无法静音待命，这次说完就会关闭麦克风。")
+                        .font(.footnote)
+                        .foregroundStyle(.secondary)
+                }
+            }
+            Button("取消听写", role: .cancel, action: dictation.cancel)
+                .frame(minHeight: 44)
+        }
+        .padding(.top, 15)
+        .frame(maxWidth: .infinity, alignment: .leading)
     }
 
     private var header: some View {
         VStack(alignment: .leading, spacing: 7) {
-            Text("轻声")
+            Text(MemberAccount.enterprise.required ? "轻声 · 企业版" : "轻声")
                 .font(.system(.largeTitle, design: .serif, weight: .semibold))
                 .accessibilityAddTraits(.isHeader)
             Text("普通话 · 粤语 · English")
@@ -131,8 +200,10 @@ private struct PhoneHome: View {
 
     private var listeningTitle: String {
         switch dictation.stage {
-        case .idle: dictation.isOffline ? "私有服务不可用" : "私人听写"
+        case .idle: dictation.isOffline ? "私有服务不可用" : (dictation.paired ? "在聊天框里听写" : "连接轻声")
         case .starting: "正在准备"
+        case .returning: "返回聊天框再说"
+        case .standby: "键盘听写已就绪"
         case .recording: "正在听"
         case .processing: "正在整理"
         }
@@ -143,14 +214,34 @@ private struct PhoneHome: View {
         case .idle:
             if dictation.isOffline { "手机离线后无法听写，连网后可再试。" }
             else if let notice = dictation.notice { notice }
-            else if let member = MemberAccount.current { "语音仅交给 "+member.origin.host+" 处理。轻声不保存录音和听写历史。" }
+            else if dictation.paired { "在飞书等 App 的输入框切到轻声键盘。点麦说话，预览在键盘上，点勾填入。" }
+            else if MemberAccount.enterprise.required { "使用公司飞书账号登录后即可开始听写。" }
+            else if PinnedTransport.certificate == nil { "需要自建听写服务。请使用好友邀请或企业飞书登录，确认服务域名后再听写。" }
             else if MemberAccount.selected { "请重新登录或切换到个人配对。" }
             else { "语音仅交给你连接的私有服务处理。轻声不保存录音和听写历史。" }
-        case .starting: "正在准备麦克风和私有连接。"
+        case .starting: "正在准备麦克风。"
+        case .returning: "回到键盘后再说。"
+        case .standby: "回到聊天框，点麦克风说话，点勾填入。待命时已静音。"
         case .recording:
-            if dictation.keyboardJob { "请回到原来的输入框，说完点轻声键盘上的对勾。" }
+            if dictation.keyboardJob { "说完点键盘上的对勾。" }
             else { "说几句话，点完成即可查看本次试音。" }
-        case .processing: "麦克风已关闭。"
+        case .processing: "已停止收音。"
+        }
+    }
+
+    private var standbyPicker: some View {
+        HStack {
+            Text("连续听写").font(.subheadline.weight(.semibold))
+            Spacer()
+            Picker("连续听写", selection: $dictation.standbyDuration) {
+                ForEach(StandbyDuration.allCases, id: \.self) { duration in
+                    Text(duration.title).tag(duration)
+                }
+            }
+            .labelsHidden()
+            .pickerStyle(.menu)
+            .tint(accent)
+            .accessibilityIdentifier("Hush.StandbyDuration")
         }
     }
 
@@ -158,12 +249,32 @@ private struct PhoneHome: View {
     private var controls: some View {
         if dictation.stage == .idle {
             if dictation.paired {
-                action("开始试音", icon: "waveform", disabled: dictation.isOffline) {
-                    fieldFocused = false
-                    dictation.tryMicrophone()
+                standbyPicker
+                if dictation.standbyDuration != .off {
+                    Text("空闲 \(dictation.standbyDuration.title) 后自动关闭，每次说完重新计时。待命时静音，不识别、不上传，橙点可能仍亮。")
+                        .font(.footnote).foregroundStyle(.secondary)
+                    action("开启键盘听写", icon: "keyboard", disabled: dictation.isOffline) {
+                        fieldFocused = false
+                        dictation.prepareKeyboard()
+                    }
+                } else {
+                    Text("每句结束后都会关麦。选一个待命时长，接通一次后就能留在聊天框里连续听写。")
+                        .font(.footnote).foregroundStyle(.secondary)
                 }
             } else {
-                action("登录或配对", icon: "link") { pairing = true }
+                action(MemberAccount.enterprise.required ? "飞书登录" : (PinnedTransport.certificate == nil ? "连接听写服务" : "登录或配对"), icon: "link") { pairing = true }
+            }
+        } else if let standby = dictation.standby {
+            HStack {
+                Text("空闲后自动关闭")
+                Spacer()
+                Text(standby.expires, style: .timer).monospacedDigit().fixedSize()
+            }
+            .font(.subheadline)
+            action("关闭连续听写", icon: "power", handler: dictation.cancel)
+            if dictation.showingActivity {
+                Text("长按灵动岛，点电源键即可结束。")
+                    .font(.footnote).foregroundStyle(.secondary)
             }
         } else {
             if dictation.stage == .recording && !dictation.keyboardJob {
@@ -242,7 +353,20 @@ private struct PhoneHome: View {
             VStack(alignment: .leading, spacing: 12) {
                 instruction("keyboard", "首次使用时，在「设置 → 通用 → 键盘 → 键盘」添加「轻声」。")
                 instruction("lock.open", "「允许完全访问」只需开启一次，供键盘和轻声交换本次听写。键盘本身不会联网。")
-                instruction("globe", "在其他 App 点轻声键盘的麦克风，再打开轻声或运行「打开轻声听写」快捷指令。看到「正在听」后，返回原输入框，说完点对勾。")
+                instruction("mic.fill", "实心麦克风可以直接说。空心麦克风可能先打开轻声，看到「返回聊天框再说」就点左上角。")
+                instruction("checkmark", "看到「正在听」就可以说。点勾后，字幕会换成整理稿，只有定稿会填入。若系统重建了输入框，核对光标后点「填入这里」。不会自动发送。")
+                instruction("power", "键盘左上角的电源键可以提前结束连续听写。试音只用于检查麦克风，不会填入其他应用。")
+                if dictation.paired {
+                    Divider()
+                    practice
+                    Button("开始试音") {
+                        fieldFocused = false
+                        dictation.tryMicrophone()
+                    }
+                    .font(.subheadline)
+                    .frame(minHeight: 44)
+                    .disabled(dictation.isOffline || dictation.stage != .idle)
+                }
             }
             .padding(.top, 12)
         } label: {

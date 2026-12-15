@@ -28,7 +28,8 @@ async def main():
 
 
 async def exercise(folder, stack, nginx):
-    cfg = {"mode":"feishu", "origin":"https://voice.example.org", "tenant_key":"allowed",
+    cfg = {"mode":"feishu-pilot", "pilot_open_id":"ou_"+"a"*32,
+           "origin":"https://voice.example.org", "tenant_key":"allowed",
            "app_id":"cli_local", "app_secret":secrets.token_hex(20)}
     db = folder/"members.db"
     store = access.Store(db, cfg)
@@ -49,7 +50,7 @@ async def exercise(folder, stack, nginx):
         assert request.headers.get("Authorization") == "Bearer "+upstream
         assert not request.query and not request.cookies
         calls.append("identity")
-        return web.json_response({"code":0,"data":{"tenant_key":"allowed","open_id":"one"}})
+        return web.json_response({"code":0,"data":{"tenant_key":"allowed","open_id":cfg["pilot_open_id"]}})
 
     provider = web.Application()
     provider.add_routes([web.post("/token",token),web.get("/info",info)])
