@@ -8,17 +8,22 @@
   <meta http-equiv="Content-Security-Policy" content="default-src 'self'; base-uri 'none'; object-src 'none'; form-action 'none'; connect-src 'none'; frame-src 'none'">
   <title>轻声 HushType · 开源的私人语音输入</title>
   <meta name="description" content="轻声去掉口头禅、整理改口，把话填回原输入框。支持普通话、粤语和英语。Mac 可以离线听写，iPhone 可连接自建服务。">
-  <meta property="og:title" content="说错了？接着说。｜轻声 HushType">
-  <meta property="og:description" content="开源的私人语音输入。Mac 本机离线听写，iPhone 连接你自己的服务器。">
+  <meta property="og:title" content="轻声 HushType · 开口写提示词">
+  <meta property="og:description" content="给编程助手口述提示词，轻声整理后填入，由你发送。Mac 可离线听写，iPhone 测试版连接自建服务。">
   <meta property="og:type" content="website">
   <link rel="canonical" href="https://qingsheng.skyliu.tech/">
   <meta property="og:url" content="https://qingsheng.skyliu.tech/">
-  <meta property="og:image" content="https://qingsheng.skyliu.tech/media/poster.jpg">
+  <meta property="og:image" content="https://qingsheng.skyliu.tech/media/poster.jpg?v=prompt">
+  <meta property="og:image:width" content="1440">
+  <meta property="og:image:height" content="810">
+  <meta property="og:image:alt" content="轻声 HushType，面向 Vibe Coding 的语音助手。Mac 录音条和 iPhone 测试版键盘。">
   <meta name="twitter:card" content="summary_large_image">
+  <meta name="twitter:image" content="https://qingsheng.skyliu.tech/media/poster.jpg?v=prompt">
+  <meta name="twitter:image:alt" content="轻声 HushType 的 Mac 录音条和 iPhone 测试版语音键盘">
   <link rel="icon" href="icon.svg" type="image/svg+xml">
   <link rel="preload" as="image" href="media/valley.webp">
-  <link rel="stylesheet" href="site.css">
-  <script src="site.js" defer></script>
+  <link rel="stylesheet" href="site.css?v=prompt">
+  <script src="site.js?v=prompt" defer></script>
 </head>
 <body id="top">
 <svg class="sprites" aria-hidden="true" xmlns="http://www.w3.org/2000/svg">
@@ -57,12 +62,12 @@
     <p>轻声是 Mac 和 iPhone 上的开源语音输入工具。<br>去掉口头禅，听懂改口，直接填回输入框。</p>
     <div class="actions">
       <a class="primary" href="https://github.com/liuxiaoyusky/HushType/releases/download/v1.0.0/HushType-1.0.0.dmg" download>下载 Mac 版 <svg aria-hidden="true"><use href="#chevron"/></svg></a>
-      <a class="watch" href="#start" data-guide="phone">iPhone 测试进度</a>
+      <a class="watch" id="watch" href="media/film.mp4?v=prompt" data-portrait="media/film-portrait.mp4" aria-haspopup="dialog" aria-label="观看轻声演示，23 秒"><svg aria-hidden="true"><use href="#play"/></svg>观看演示 <span>0:23</span></a>
     </div>
     <div class="release-meta">
       <a href="https://github.com/liuxiaoyusky/HushType/releases/tag/v1.0.0">v1.0.0 更新记录</a>
       <span aria-hidden="true">·</span>
-      <a id="watch" href="media/film.mp4" aria-haspopup="dialog"><svg aria-hidden="true"><use href="#play"/></svg>观看演示 <span>0:48</span></a>
+      <a href="#start" data-guide="phone">iPhone 测试进度</a>
     </div>
   </section>
   <section class="interactive" id="demo" aria-label="听写整理前后对比">
@@ -166,13 +171,13 @@
   <a href="#top" class="wordmark"><svg class="logo" aria-hidden="true"><use href="#mark"/></svg>轻声 <span>HushType</span></a>
   <div><a href="https://github.com/liuxiaoyusky/HushType">GitHub</a><a href="privacy.html">隐私与支持</a><a href="#top">回到顶部 ↑</a></div>
 </footer>
-<dialog id="film" aria-label="轻声产品介绍">
+<dialog id="film" aria-label="轻声演示 · 开口写提示词">
   <button class="close" aria-label="关闭视频"><svg aria-hidden="true"><use href="#close"/></svg></button>
-  <video preload="none" playsinline controls poster="media/poster.jpg" aria-label="轻声介绍视频，48 秒">
-    <source src="media/film.mp4" type="video/mp4">
-    <track kind="captions" srclang="zh" label="中文" src="media/zh.vtt">
-    <a href="media/film.mp4">直接播放视频</a>
+  <video preload="none" playsinline controls aria-label="轻声演示，23 秒，配乐与键盘声，无旁白" aria-describedby="film-summary">
+    <track kind="captions" srclang="zh" label="中文画面说明" src="media/zh.vtt?v=prompt">
+    <a href="media/film.mp4?v=prompt">直接播放视频</a>
   </video>
+  <p class="sr" id="film-summary">动画演示 Mac 离线听写和 iPhone 测试版连接自建服务。口述「重试两次，不对，三次」，轻声将「重试三次。」填入输入框，由你发送。</p>
 </dialog>
 <p class="feedback" role="status" aria-live="polite"></p>
 </body>

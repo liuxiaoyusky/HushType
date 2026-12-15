@@ -156,10 +156,16 @@ $$('[data-guide], .local .text-action').forEach(link => link.addEventListener('c
   $(`[data-option="${guide}"]`).click();
 }));
 const movie = dialog.querySelector('video');
+const watch = $('#watch');
 if (typeof dialog.showModal === 'function') {
-  $('#watch').addEventListener('click', event => {
+  watch.addEventListener('click', event => {
+    if (event.metaKey || event.ctrlKey || event.shiftKey || event.altKey) return;
     event.preventDefault();
     stop();
+    const portrait = matchMedia('(orientation: portrait)').matches;
+    dialog.classList.toggle('portrait', portrait);
+    movie.poster = portrait ? 'media/poster-portrait.jpg' : 'media/poster.jpg?v=prompt';
+    movie.src = portrait ? watch.dataset.portrait : watch.href;
     dialog.showModal();
     movie.play().catch(() => {});
   });
@@ -169,8 +175,9 @@ if (typeof dialog.showModal === 'function') {
   });
   dialog.addEventListener('close', () => {
     movie.pause();
-    movie.currentTime = 0;
-    $('#watch').focus({preventScroll:true});
+    movie.removeAttribute('src');
+    movie.load();
+    watch.focus({preventScroll:true});
   });
 }
 document.addEventListener('visibilitychange', () => {
