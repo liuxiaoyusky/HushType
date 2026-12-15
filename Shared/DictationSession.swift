@@ -5,7 +5,9 @@ final class DictationSession {
     private let allowLocal: Bool
     private let onStatus: (String) -> Void
     private let onPreview: ((String) -> Void)?
-    private var frames: AsyncStream<Data>.Continuation?
+    private let onTranscript: ((String) -> Void)?
+    private var frames: AsyncStream<URLSessionWebSocketTask.Message>.Continuation?
+    private var acceptsContext = false
     private var remote: Task<String, Error>?
     private var socket: URLSessionWebSocketTask?
     private var deadline: Task<Void, Never>?
@@ -16,20 +18,22 @@ final class DictationSession {
     private var usingLocal = false
     private var connected = false
 
-    init(allowLocal: Bool, onPreview: ((String) -> Void)? = nil, onStatus: @escaping (String) -> Void) {
+    init(allowLocal: Bool, onPreview: ((String) -> Void)? = nil,
+         onTranscript: ((String) -> Void)? = nil, onStatus: @escaping (String) -> Void) {
         self.allowLocal = allowLocal
         self.onPreview = onPreview
+        self.onTranscript = onTranscript
         self.onStatus = onStatus
     }
 
-    func start() {
+    func start(requestContext: (() -> Void)? = nil) {
         guard !ended, remote == nil else { return }
         guard let (client, request) = Pairing.connection() else {
             Task { [weak self] in self?.lostConnection() }
             return
         }
         onStatus("连接私有服务…")
-        let pipe = AsyncStream<Data>.makeStream()
+        let pipe = AsyncStream<URLSessionWebSocketTask.Message>.makeStream()
         frames = pipe.continuation
         let ws = client.webSocketTask(with: request)
         self.socket = ws
@@ -51,13 +55,19 @@ final class DictationSession {
                     self?.deadline?.cancel()
                     self?.onStatus("已连接私有服务")
                 }
-                let start = self?.onPreview == nil ? #"{"type":"start"}"# : #"{"type":"start","preview":true}"#
+                let captions = self?.onTranscript != nil && self?.onPreview != nil
+                let start = captions ? #"{"type":"start","preview":true,"captions":true}"# :
+                    (self?.onPreview == nil ? #"{"type":"start"}"# : #"{"type":"start","preview":true}"#)
                 try await ws.send(.string(start))
+                if captions, ready.draftContext == true, self?.ended == false, !Task.isCancelled {
+                    self?.acceptsContext = true
+                    requestContext?()
+                }
                 let upload = Task {
                     do {
                         for await frame in pipe.stream {
                             try Task.checkCancellation()
-                            try await ws.send(.data(frame))
+                            try await ws.send(frame)
                         }
                         try Task.checkCancellation()
                         try await ws.send(.string(#"{"type":"finish"}"#))
@@ -75,6 +85,10 @@ final class DictationSession {
                         if self?.ended == false { self?.onPreview?(String(text.suffix(100))) }
                         continue
                     }
+                    if reply.type == "transcript" {
+                        if self?.ended == true && !text.isEmpty { self?.onTranscript?(String(text.suffix(100))) }
+                        continue
+                    }
                     guard reply.type == "final", self?.ended == true else { throw HushError.unavailable }
                     try await upload.value
                     return text
@@ -87,7 +101,7 @@ final class DictationSession {
         }
     }
 
-    private struct Event: Decodable { let type: String; let text: String? }
+    private struct Event: Decodable { let type: String; let text: String?; let draftContext: Bool? }
     private static func next(_ socket: URLSessionWebSocketTask) async throws -> Event {
         let data: Data
         switch try await socket.receive() {
@@ -128,7 +142,15 @@ final class DictationSession {
         let packet = pcm.prefix(remaining)
         total += packet.count
         if allowLocal { backup.append(packet) }
-        frames?.yield(Data(packet))
+        frames?.yield(.data(Data(packet)))
+    }
+
+    func provideContext(_ text: String) {
+        guard acceptsContext, !ended, !cancelled, total < 5 * 32000 else { return }
+        acceptsContext = false
+        guard !text.isEmpty, text.count <= 80, text.utf8.count <= 320,
+              let body = try? JSONEncoder().encode(["type":"context", "text":text]) else { return }
+        frames?.yield(.string(String(decoding: body, as: UTF8.self)))
     }
 
     func finish() async throws -> String {

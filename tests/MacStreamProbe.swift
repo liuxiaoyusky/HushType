@@ -34,6 +34,24 @@ struct MacStreamProbe {
         legacy.append(Data(repeating:1, count:3200))
         let plain = try await legacy.finish()
         precondition(plain == "Final.")
+        for supported in [true, false] {
+            var captions: [String] = []
+            var requests = 0
+            let keyboard = DictationSession(allowLocal: false,
+                onPreview: { captions.append("live " + $0) },
+                onTranscript: { captions.append("raw " + $0) }) { _ in }
+            keyboard.start { [weak keyboard] in
+                requests += 1
+                keyboard?.provideContext("Example \"term\"")
+                keyboard?.provideContext("unexpected second draft")
+            }
+            keyboard.append(Data(repeating: 1, count: 3200))
+            for _ in 0..<60 where captions.isEmpty { try await Task.sleep(for: .milliseconds(50)) }
+            precondition(captions == ["live draft"] && requests == (supported ? 1 : 0))
+            let edited = try await keyboard.finish()
+            precondition(edited == "Final.")
+            precondition(captions == (supported ? ["live draft", "raw complete"] : ["live draft"]))
+        }
         print("Passed: preview while recording, late drafts ignored, final-only compatibility")
     }
 }

@@ -63,9 +63,11 @@ targets:
   HushPhone:
     platform: iOS
     type: application
-    sources: [iOS, PhoneBridge, Shared, Resources]
+    sources: [iOS, PhoneBridge, Shared, Resources, Island/DictationActivity.swift]
     dependencies:
       - target: HushKeyboard
+        embed: true
+      - target: HushActivity
         embed: true
     settings:
       base:
@@ -83,10 +85,11 @@ targets:
       properties:
         CFBundleDisplayName: 轻声
         HushKeychainGroup: $(AppIdentifierPrefix)org.example.hushtype.bridge
+        NSSupportsLiveActivities: true
         UIBackgroundModes: [audio]
         UILaunchScreen: {}
         UISupportedInterfaceOrientations: [UIInterfaceOrientationPortrait]
-        NSMicrophoneUsageDescription: 仅在你主动开启听写后录音，停止后立即关闭麦克风。
+        NSMicrophoneUsageDescription: 在你点按听写时收音。开启连续听写后，等待时静音，超时或手动关闭后释放麦克风。
         HushHost: dictation.example.invalid
         # Only this private host uses an app-pinned issuer. Code requires
         # TLS, matches the full certificate and rejects all redirects.
@@ -128,6 +131,22 @@ targets:
             PrefersRightToLeft: false
             PrimaryLanguage: zh-Hans
             RequestsOpenAccess: true
+  HushActivity:
+    platform: iOS
+    type: app-extension
+    sources: [Island]
+    settings:
+      base:
+        PRODUCT_BUNDLE_IDENTIFIER: org.example.hushtype.activity
+        TARGETED_DEVICE_FAMILY: "1"
+        APPLICATION_EXTENSION_API_ONLY: YES
+        SKIP_INSTALL: YES
+    info:
+      path: Config/Activity-Info.plist
+      properties:
+        CFBundleDisplayName: 轻声
+        NSExtension:
+          NSExtensionPointIdentifier: com.apple.widgetkit-extension
   HushPhoneTests:
     platform: iOS
     type: bundle.unit-test

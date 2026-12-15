@@ -12,7 +12,7 @@ import ssl
 import time
 
 from aiohttp import web, ClientSession, ClientTimeout, WSMsgType
-from . import engine
+from . import draft_context, engine
 
 BASE = Path("/private")
 log = logging.getLogger("hush")
@@ -90,24 +90,40 @@ async def session(ws, http, active=None, local=None):
     if local is None and not await ready(http):
         await ws.send_json({"type":"error","code":"unavailable"})
         return
-    await ws.send_json({"type":"ready"})
+    hello = {"type":"ready"}
+    if local is None and active is None:
+        hello["draftContext"] = True
+    await ws.send_json(hello)
     buf = bytearray()
     tasks = []
     total = 0
     started = False
     next_check = 0
     preview = False
+    captions = False
+    context = ""
+    accept_context = False
     partial = None
     next_preview = 3 * engine.BPS
     earliest = 0
+    tail = b""
 
     async def draft(audio):
         try:
             text, _ = await engine.recognize(http, audio, timeout=3)
             if text and (not active or active()):
-                await ws.send_json({"type":"partial", "text":text[-100:]})
+                await ws.send_json({"type":"partial", "text":draft_context.spelling(text, context)[-100:]})
         except Exception:
             pass  # A provisional result must never abort the final transcription.
+
+    async def finalize():
+        if not captions:
+            return await engine.assemble(http, tasks)
+        parts = await asyncio.gather(*tasks)
+        raw = "\n".join(text for text, _ in parts if text)
+        if raw and (not active or active()):
+            await ws.send_json({"type":"transcript","text":draft_context.spelling(raw, context)[-100:]})
+        return await engine.assemble(http, tasks, context=context)
 
     try:
         while True:
@@ -126,12 +142,15 @@ async def session(ws, http, active=None, local=None):
                 buf.extend(msg.data)
                 if (preview and total >= next_preview and time.monotonic() >= earliest
                         and (partial is None or partial.done())):
-                    partial = asyncio.create_task(draft(bytes(buf[-8*engine.BPS:])))
-                    next_preview = total + 3*engine.BPS
-                    earliest = time.monotonic()+2.5
+                    audio = (tail + bytes(buf[-8*engine.BPS:]))[-8*engine.BPS:]
+                    partial = asyncio.create_task(draft(audio))
+                    next_preview = total + (4*engine.BPS//5 if captions else 3*engine.BPS)
+                    earliest = time.monotonic() + (0.7 if captions else 2.5)
                 if local is None and len(buf) >= 24*engine.BPS:
                     end = engine.cut(buf)
                     tasks.append(asyncio.create_task(engine.recognize(http, bytes(buf[:end]))))
+                    if captions:
+                        tail = bytes(buf[end-8*engine.BPS:end])
                     del buf[:end]
                 continue
             if msg.type != WSMsgType.TEXT:
@@ -141,6 +160,14 @@ async def session(ws, http, active=None, local=None):
             if op == "start" and not started:
                 started = True
                 preview = local is None and command.get("preview") is True
+                captions = preview and command.get("captions") is True
+                if captions:
+                    next_preview = 7*engine.BPS//10
+                    accept_context = hello.get("draftContext", False)
+            elif op == "context" and captions:
+                if accept_context and total < 5*engine.BPS:
+                    context = draft_context.bounded(command.get("text"))
+                accept_context = False
             elif op == "cancel":
                 return
             elif op == "finish" and started:
@@ -156,7 +183,7 @@ async def session(ws, http, active=None, local=None):
                 else:
                     if buf:
                         tasks.append(asyncio.create_task(engine.recognize(http, bytes(buf))))
-                    processing = asyncio.create_task(engine.assemble(http, tasks))
+                    processing = asyncio.create_task(finalize())
                 buf.clear()
                 # During inference the client can still cancel the in-flight job.
                 watch = asyncio.create_task(ws.receive())

@@ -189,6 +189,21 @@ class MemberTests(AioHTTPTestCase):
             self.assertEqual((await self.client.get("/v1/status", headers=self.headers)).status,401)
             await ws.close()
 
+    async def test_member_captions_never_request_or_apply_a_personal_draft(self):
+        with patch.object(gateway, "ready", AsyncMock(return_value=True)), \
+             patch.object(gateway.engine, "recognize", AsyncMock(return_value=("hush type", "en"))), \
+             patch.object(gateway.engine, "tidy", AsyncMock(return_value="Done.")) as edit:
+            ws = await self.client.ws_connect("/v1/dictate", headers=self.headers)
+            self.assertEqual(await ws.receive_json(), {"type":"ready"})
+            await ws.send_json({"type":"start","preview":True,"captions":True})
+            await ws.send_json({"type":"context","text":"HushType"})
+            await ws.send_bytes(b"\x01\x02"*4000)
+            await ws.send_json({"type":"finish"})
+            self.assertEqual(await ws.receive_json(), {"type":"transcript","text":"hush type"})
+            self.assertEqual(await ws.receive_json(), {"type":"final","text":"Done."})
+            self.assertNotIn("context", edit.call_args.kwargs)
+            await ws.close()
+
     async def test_parallel_members_never_share_audio_or_results(self):
         other = self.store.accept(self.store.invite("second"))
         arrived = asyncio.Event()
@@ -260,7 +275,7 @@ class HomeTests(AioHTTPTestCase):
             self.assertTrue((await r.json())["ready"])
             ws = await self.client.ws_connect("/v1/dictate", headers=self.headers)
             self.assertEqual((await ws.receive_json())["type"], "ready")
-            await ws.send_json({"type":"start","preview":True})
+            await ws.send_json({"type":"start","preview":True,"captions":True})
             for _ in range(25):
                 await ws.send_bytes(b"\x01\x02"*16000)
             await ws.send_json({"type":"finish"})
