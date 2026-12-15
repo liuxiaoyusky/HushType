@@ -6,6 +6,8 @@ struct HushTypePhoneApp: App {
     @Environment(\.scenePhase) private var scenePhase
     @StateObject private var dictation = PhoneDictation()
 
+    init() { ListeningActivity.clearPreviousSessions() }
+
     var body: some Scene {
         WindowGroup {
             PhoneHome(dictation: dictation)
@@ -34,7 +36,6 @@ private struct PhoneHome: View {
     @Environment(\.colorScheme) private var colorScheme
     @Environment(\.scenePhase) private var scenePhase
     @State private var pairing = false
-    @AppStorage("pictureSessionLength") private var pictureSeconds = 300
     @State private var sampleField = ""
     @FocusState private var fieldFocused: Bool
 
@@ -53,13 +54,6 @@ private struct PhoneHome: View {
     var body: some View {
         ScrollView {
             VStack(alignment: .leading, spacing: 24) {
-                if dictation.pictureEnd != nil {
-                    VoicePicturePreview(picture: dictation.picture)
-                        .frame(width: 220, height: 108)
-                        .clipShape(RoundedRectangle(cornerRadius: 16))
-                        .frame(maxWidth: .infinity)
-                        .accessibilityHidden(true)
-                }
                 if dictation.keyboardJob && dictation.shouldReturnToKeyboard {
                     handoff
                 } else {
@@ -101,21 +95,16 @@ private struct PhoneHome: View {
                 .font(.system(size: 36, weight: .medium))
                 .foregroundStyle(accent)
                 .accessibilityHidden(true)
-            Text(ready ? "返回聊天框再说" : "正在准备听写")
+            Text(ready ? "返回聊天框再说" : "正在准备麦克风")
                 .font(.largeTitle.bold())
                 .accessibilityAddTraits(.isHeader)
-            Text(ready ? "点左上角回到原 App。键盘显示「正在听」就可以说话，再点一下，文字自动填入。" : "稍等一下，这里不用说话。")
+            Text(ready ? "点左上角回到原 App。键盘显示「正在听」就可以说话，说完点勾，文字自动填入。" : "稍等一下，这里不用说话。")
                 .foregroundStyle(.secondary)
             if ready {
-                if dictation.pictureEnd != nil {
-                    Text("免跳转已开启。可把小窗拖到屏幕边缘，下一句直接点麦克风。")
-                        .foregroundStyle(accent)
-                } else if VoicePicture.supported {
-                    pictureControls
-                } else if dictation.isWaitingMuted {
-                    Text("当前已静音")
-                        .font(.subheadline.weight(.medium))
-                        .foregroundStyle(accent)
+                Text(dictation.isWaitingMuted ? "当前已静音" : "尚未开始识别")
+                    .font(.subheadline.weight(.medium))
+                    .foregroundStyle(accent)
+                if dictation.isWaitingMuted {
                     Divider().padding(.top, 8)
                     Toggle("连续听写", isOn: Binding(
                         get: { dictation.standbySeconds > 0 },
@@ -196,7 +185,7 @@ private struct PhoneHome: View {
         case .idle: dictation.isOffline ? "私有服务不可用" : (dictation.paired ? "在聊天框里听写" : "连接轻声")
         case .starting: "正在准备"
         case .returning: "返回聊天框再说"
-        case .standby: dictation.pictureEnd == nil ? "键盘听写已就绪" : "免跳转已开启"
+        case .standby: "键盘听写已就绪"
         case .recording: "正在听"
         case .processing: "正在整理"
         }
@@ -210,11 +199,9 @@ private struct PhoneHome: View {
             else if dictation.paired { "切到轻声键盘，点麦克风说话。说完点勾，文字自动填到光标处。" }
             else if MemberAccount.selected { "请重新登录或切换到个人配对。" }
             else { "语音仅交给你连接的私有服务处理。轻声不保存录音和听写历史。" }
-        case .starting: dictation.pictureEnd == nil ? "正在准备麦克风。" : "正在打开画中画。"
+        case .starting: "正在准备麦克风。"
         case .returning: "回到键盘后再说。"
-        case .standby:
-            if dictation.pictureEnd != nil { "回到聊天框，点麦克风说话，再点一下填入。小窗可拖到屏幕边缘。" }
-            else { "现在回到聊天框，点实心麦克风直接说。等待时已静音。" }
+        case .standby: "回到聊天框，点麦克风说话，点勾填入。待命时已静音。"
         case .recording:
             if dictation.keyboardJob { "说完点键盘上的对勾。" }
             else { "说几句话，点完成即可查看本次试音。" }
@@ -222,60 +209,27 @@ private struct PhoneHome: View {
         }
     }
 
-    private var pictureControls: some View {
-        VStack(alignment: .leading, spacing: 12) {
-            Text("免跳转时长").font(.subheadline.weight(.semibold))
-            Picker("免跳转时长", selection: $pictureSeconds) {
-                Text("5 分钟").tag(300)
-                Text("12 小时").tag(43200)
-                Text("直到关闭").tag(0)
-            }
-            .pickerStyle(.segmented)
-            action("开启免跳转", icon: "pip.enter", disabled: dictation.isOffline) {
-                fieldFocused = false
-                dictation.startPicture(seconds: pictureSeconds)
-            }
-            Text("画中画只显示状态。句间关麦，关掉小窗即可结束。")
-                .font(.footnote)
-                .foregroundStyle(.secondary)
-        }
-    }
-
-    @ViewBuilder
-    private var shortStandby: some View {
-        Text("连续听写").font(.subheadline.weight(.semibold))
-        Picker("连续听写", selection: $dictation.standbySeconds) {
-            Text("每句关闭").tag(0)
-            Text("1 分钟").tag(60)
-            Text("5 分钟").tag(300)
-        }
-        .pickerStyle(.segmented)
-        if dictation.standbySeconds > 0 {
-            Text("每句结束后暂时保留麦克风会话。等待时系统静音，不识别、不上传，橙点可能仍亮。")
-                .font(.footnote).foregroundStyle(.secondary)
-            action("开启键盘听写", icon: "keyboard", disabled: dictation.isOffline) {
-                fieldFocused = false
-                dictation.prepareKeyboard()
-            }
-        } else {
-            Text("说完即关麦，下次可能需要再打开轻声。选 1 或 5 分钟可以连续在键盘里说。")
-                .font(.footnote).foregroundStyle(.secondary)
-        }
-    }
-
     @ViewBuilder
     private var controls: some View {
         if dictation.stage == .idle {
             if dictation.paired {
-                if VoicePicture.supported {
-                    pictureControls
-                    DisclosureGroup("不使用画中画") {
-                        VStack(alignment: .leading, spacing: 12) { shortStandby }
-                            .padding(.top, 12)
+                Text("连续听写").font(.subheadline.weight(.semibold))
+                Picker("连续听写", selection: $dictation.standbySeconds) {
+                    Text("每句关闭").tag(0)
+                    Text("1 分钟").tag(60)
+                    Text("5 分钟").tag(300)
+                }
+                .pickerStyle(.segmented)
+                if dictation.standbySeconds > 0 {
+                    Text("待命时系统静音，不识别、不上传，橙点可能仍亮。灵动岛和锁屏只显示状态与时间。")
+                        .font(.footnote).foregroundStyle(.secondary)
+                    action("开启键盘听写", icon: "keyboard", disabled: dictation.isOffline) {
+                        fieldFocused = false
+                        dictation.prepareKeyboard()
                     }
-                    .font(.subheadline)
                 } else {
-                    shortStandby
+                    Text("说完即关麦，下次可能需要再打开轻声。选 1 或 5 分钟可以连续在键盘里说。")
+                        .font(.footnote).foregroundStyle(.secondary)
                 }
                 Button("开始试音") {
                     fieldFocused = false
@@ -289,16 +243,16 @@ private struct PhoneHome: View {
             }
         } else if let standby = dictation.standby {
             HStack {
-                if standby.pictureUntil == .distantFuture {
-                    Text("关闭小窗或锁屏时结束")
-                } else {
-                    Text("自动关闭倒计时")
-                    Spacer()
-                    Text(standby.pictureUntil ?? standby.expires, style: .timer).monospacedDigit().fixedSize()
-                }
+                Text("自动关闭倒计时")
+                Spacer()
+                Text(standby.expires, style: .timer).monospacedDigit().fixedSize()
             }
             .font(.subheadline)
-            action(standby.pictureUntil == nil ? "关闭连续听写" : "关闭免跳转", icon: "power", handler: dictation.cancel)
+            action("关闭连续听写", icon: "power", handler: dictation.cancel)
+            if dictation.showingActivity {
+                Text("长按灵动岛，点电源键即可结束。")
+                    .font(.footnote).foregroundStyle(.secondary)
+            }
         } else {
             if dictation.stage == .recording && !dictation.keyboardJob {
                 action("完成试音", icon: "stop.fill", handler: dictation.finishPreview)

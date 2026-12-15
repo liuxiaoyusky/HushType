@@ -250,7 +250,7 @@ final class KeyboardViewController: UIInputViewController {
                 Self.anchor = anchor
                 render(Presentation(
                     title: "正在听",
-                    hint: anchor.returnCandidate == nil ? "再点一下结束" : "请确认当前输入框",
+                    hint: anchor.returnCandidate == nil ? "说完点对勾" : "请确认当前输入框",
                     buttonIcon: "checkmark",
                     canPress: true,
                     isRecording: true,
@@ -405,15 +405,12 @@ final class KeyboardViewController: UIInputViewController {
     private func renderIdle() {
         standby = try? bridge?.standby()
         panel.disconnect.isHidden = standby == nil
-        panel.disconnect.accessibilityLabel = standby?.pictureUntil == nil ? "关闭连续听写" : "关闭免跳转"
         if let (message, expires) = feedback, expires > Date() {
             render(Presentation(title: "轻声听写", hint: message,
                                 buttonIcon: standby == nil ? "mic" : "mic.fill", canPress: true))
         } else {
             feedback = nil
-            if standby?.pictureUntil != nil {
-                render(Presentation(title: "点击说话", canPress: true))
-            } else if let standby {
+            if let standby {
                 let remaining = max(1, Int(ceil(standby.expires.timeIntervalSinceNow)))
                 render(Presentation(title: "点击说话", hint: "已静音 · 连续听写还剩 \(remaining) 秒", canPress: true))
             } else {
