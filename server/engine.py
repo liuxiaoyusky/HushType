@@ -3,9 +3,11 @@ import asyncio
 from array import array
 import base64
 import io
+import json
 import re
 import struct
 import wave
+from processing import brief
 from processing.guard import REVIEW, comparison, concise_prompt, editor_input, evaluate, finalize, needs_edit, prompt
 from processing.outline import plan, render
 
@@ -114,8 +116,28 @@ async def tidy(http, raw, lang):
         pass
     return baseline
 
+async def _brief_batch(http, batch):
+    async def request(system, data, tokens, timeout):
+        return await chat(http, "editor", [
+            {"role":"system", "content":system},
+            {"role":"user", "content":json.dumps(data, ensure_ascii=False)}
+        ], tokens, timeout)
+    try:
+        draft = await request(brief.PROMPT, dict(enumerate(batch)), 1200, 8)
+        pending = brief.validate(batch, draft)
+        if pending:
+            verdict = await request(brief.REVIEW, list(pending.values()), 32, 3)
+            return brief.reviewed(batch, pending, verdict)
+    except Exception:
+        pass
+    return batch
+
+
 async def assemble(http, tasks):
     parts = await asyncio.gather(*tasks)
+    if outline := brief.prepare(parts):
+        groups = await asyncio.gather(*(_brief_batch(http, b) for b in outline.batches()))
+        return outline.render(item for group in groups for item in group)
     heading, blocks = plan(parts)
     edited = await asyncio.gather(*(tidy(http, block, lang) for block, lang in blocks))
     return render(heading, edited)

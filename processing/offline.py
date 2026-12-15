@@ -13,6 +13,7 @@ ROOT = Path(__file__).resolve().parent
 sys.path[:0] = [str(ROOT.parent), str(ROOT.parent/"vendor"), str(ROOT.parent/".build"/"vendor")]
 os.environ.update(HF_HUB_OFFLINE="1", MODELSCOPE_OFFLINE="1", HF_HUB_DISABLE_TELEMETRY="1",
                   DO_NOT_TRACK="1", TOKENIZERS_PARALLELISM="false")
+from processing import brief
 from processing.guard import REVIEW, comparison, editor_input, evaluate, finalize, needs_edit, prompt
 from processing.outline import plan, render
 
@@ -115,7 +116,24 @@ def run(model, blob):
     return assemble(output, deadline)
 
 
+def _brief_batch(batch, deadline):
+    def remaining(limit):
+        return limit if deadline is None else min(limit, deadline - time.monotonic())
+    timeout = remaining(min(35, 10+sum(map(len, batch))//16))
+    if timeout < 1:
+        return batch
+    draft = _chat(brief.PROMPT, json.dumps(dict(enumerate(batch)), ensure_ascii=False), 1200, timeout)
+    pending = brief.validate(batch, draft)
+    timeout = remaining(10)
+    if not pending or timeout < 1:
+        return batch
+    verdict = _chat(brief.REVIEW, json.dumps(list(pending.values()), ensure_ascii=False), 32, timeout)
+    return brief.reviewed(batch, pending, verdict)
+
+
 def assemble(parts, deadline):
+    if outline := brief.prepare(parts):
+        return outline.render(item for b in outline.batches() for item in _brief_batch(b, deadline))
     heading, blocks = plan(parts)
     return render(heading, (edit(block, lang, deadline) for block, lang in blocks))
 

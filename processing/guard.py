@@ -318,7 +318,7 @@ def _anchors(text: str, english: bool) -> tuple:
             text.count("?") + text.count("？"), negatives)
 
 
-def evaluate(baseline: str, candidate: str, lang: str) -> tuple[str, bool]:
+def evaluate(baseline: str, candidate: str, lang: str, *, structured=False) -> tuple[str, bool]:
     """Return (eligible text, needs semantic review). Never auto-approve rewrites."""
     if not isinstance(candidate, str) or not candidate.strip():
         return baseline, False
@@ -341,7 +341,8 @@ def evaluate(baseline: str, candidate: str, lang: str) -> tuple[str, bool]:
         return baseline, False
     # Refuse translations, long deletions and unrelated replies even if a
     # subsequent model call would approve them.
-    if len(proposed) < len(baseline)*0.32 or SequenceMatcher(None, baseline, proposed, autojunk=False).ratio() < 0.46:
+    size, overlap = (0.22, 0.32) if structured else (0.32, 0.46)
+    if len(proposed) < len(baseline)*size or SequenceMatcher(None, baseline, proposed, autojunk=False).ratio() < overlap:
         return baseline, False
     return proposed, True
 
@@ -358,8 +359,8 @@ def comparison(original: str, edited: str) -> str:
     return json.dumps({"original": original, "edited": edited}, ensure_ascii=False)
 
 
-def text_blocks(parts, limit=640):
-    """Review across ASR cuts, within the editor's context and output budget."""
+def merged(parts):
+    """Rejoin audio cuts before deciding how to format the utterance."""
     text = ""
     hint = "auto"
     for raw, lang in parts:
@@ -375,6 +376,12 @@ def text_blocks(parts, limit=640):
         if text and not split_number and re.search(r"[a-zA-Z0-9.!?]$", text) and part[0].isascii():
             text += " "
         text += part
+    return text, hint
+
+
+def text_blocks(parts, limit=640):
+    """Review across ASR cuts, within the editor's context and output budget."""
+    text, hint = merged(parts)
     while len(text) > limit:
         boundaries = list(re.finditer(r"[。！？!?]|\.\s", text[:limit]))
         if not boundaries or boundaries[-1].end() < limit // 3:

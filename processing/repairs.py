@@ -200,6 +200,9 @@ def repair(text):
                   r"(?:这么|這麼|这样|這樣)一[个個](过程|過程|功能|流程|环节|環節)", r"\1\2、\3的\4", text)
     text = re.sub(r"(?<=[，,])(?:就是[说說]|怎[么麼][说說]呢|[呃嗯]+)[，, ]+", "", text)
     text = re.sub(r"(^|[，,。])([我你他她这這])\2+(?=[\u3400-\u9fff])",r"\1\2",text)
+    # A repeated reaction or an interrupted prefix has only one negative.
+    text = re.sub(r"(我(?:也|还)?没(?:看懂|听懂|明白|理解))(?:[，,。 ]+\1)+", r"\1", text)
+    text = re.sub(r"(不要搞|不要让|不要把|不应该把)(?:[，, ]*\1)+(?=[\w])", r"\1", text)
     text = _RESTART.sub(r"\g<part>",text)
     # Preserve deliberate emphasis such as “很重要，很重要” and repeated numbers.
     text = re.sub(r"([未没沒][做睇看写寫讀读交改講说]完)(?:[，, ]*\1)+", r"\1", text)
