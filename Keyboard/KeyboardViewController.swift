@@ -411,8 +411,7 @@ final class KeyboardViewController: UIInputViewController {
         } else {
             feedback = nil
             if let standby {
-                let remaining = max(1, Int(ceil(standby.expires.timeIntervalSinceNow)))
-                render(Presentation(title: "点击说话", hint: "已静音 · 连续听写还剩 \(remaining) 秒", canPress: true))
+                render(Presentation(title: "点击说话", hint: "已静音 · \(standby.countdown()) 后关闭", canPress: true))
             } else {
                 render(.ready)
             }

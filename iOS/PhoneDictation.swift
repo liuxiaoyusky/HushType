@@ -23,6 +23,22 @@ extension AVAudioSession {
     }
 }
 
+enum StandbyDuration: Int, CaseIterable {
+    case off = 0, oneMinute = 60, fiveMinutes = 300, fifteenMinutes = 900, oneHour = 3600
+
+    init(savedSeconds: Int) {
+        self = Self(rawValue: savedSeconds) ?? .off
+    }
+
+    var title: String {
+        switch self {
+        case .off: "每句关闭"
+        case .oneHour: "1 小时"
+        default: "\(rawValue / 60) 分钟"
+        }
+    }
+}
+
 @MainActor
 final class PhoneDictation: ObservableObject {
     enum Stage: Equatable {
@@ -45,8 +61,10 @@ final class PhoneDictation: ObservableObject {
 
     // Off until explicitly selected. The preference grants no right to start
     // an audio session without a keyboard tap or the foreground prepare button.
-    @Published var standbySeconds: Int = UserDefaults.standard.integer(forKey: "keyboardStandbySeconds") {
-        didSet { UserDefaults.standard.set(standbySeconds, forKey: "keyboardStandbySeconds") }
+    @Published var standbyDuration = StandbyDuration(
+        savedSeconds: UserDefaults.standard.integer(forKey: "keyboardStandbySeconds")
+    ) {
+        didSet { UserDefaults.standard.set(standbyDuration.rawValue, forKey: "keyboardStandbySeconds") }
     }
     @Published private(set) var standby: PhoneBridge.Standby?
     private let activity = ListeningActivity()
@@ -56,9 +74,7 @@ final class PhoneDictation: ObservableObject {
     }
     private var mutedByUs = false
     var isWaitingMuted: Bool { mutedByUs && AVAudioApplication.shared.isInputMuted }
-    private var standbyLength: TimeInterval {
-        [60, 300].contains(standbySeconds) ? TimeInterval(standbySeconds) : 0
-    }
+    private var standbyLength: TimeInterval { TimeInterval(standbyDuration.rawValue) }
 
     private var job: Job?
     private var bridge: PhoneBridge?

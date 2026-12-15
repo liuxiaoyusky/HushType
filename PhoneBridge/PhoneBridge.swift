@@ -114,6 +114,11 @@ struct PhoneBridge {
             expires = Date().addingTimeInterval(seconds)
         }
 
+        func countdown(at now: Date = Date()) -> String {
+            let seconds = max(0, Int(ceil(expires.timeIntervalSince(now))))
+            return String(format: "%d:%02d", seconds / 60, seconds % 60)
+        }
+
         func accepts(_ tap: Exchange, now: Date = Date()) -> Bool {
             let remaining = tap.expires.timeIntervalSince(now)
             return tap.phase == .requested && tap.standbyID == id && now < expires &&

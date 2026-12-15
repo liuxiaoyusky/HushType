@@ -107,11 +107,14 @@ private struct PhoneHome: View {
                 if dictation.isWaitingMuted {
                     Divider().padding(.top, 8)
                     Toggle("连续听写", isOn: Binding(
-                        get: { dictation.standbySeconds > 0 },
-                        set: { dictation.standbySeconds = $0 ? 60 : 0 }
+                        get: { dictation.standbyDuration != .off },
+                        set: { dictation.standbyDuration = $0 ? .oneMinute : .off }
                     ))
                     .font(.body.weight(.medium))
-                    Text("开启后，下一句可在键盘直接说。等待时静音，橙点可能保留，\(max(1, dictation.standbySeconds / 60)) 分钟后关闭。")
+                    if dictation.standbyDuration != .off {
+                        standbyPicker(allowOff: false)
+                    }
+                    Text("开启后，下一句可在键盘直接说。等待时静音，橙点可能保留。")
                         .font(.footnote)
                         .foregroundStyle(.secondary)
                 } else {
@@ -209,26 +212,39 @@ private struct PhoneHome: View {
         }
     }
 
+    private func standbyPicker(allowOff: Bool) -> some View {
+        let label = allowOff ? "连续听写" : "空闲多久后关闭"
+        return HStack {
+            Text(label).font(.subheadline.weight(.semibold))
+            Spacer()
+            Picker(label, selection: $dictation.standbyDuration) {
+                ForEach(StandbyDuration.allCases, id: \.self) { duration in
+                    if allowOff || duration != .off {
+                        Text(duration.title).tag(duration)
+                    }
+                }
+            }
+            .labelsHidden()
+            .pickerStyle(.menu)
+            .tint(accent)
+            .accessibilityIdentifier("Hush.StandbyDuration")
+        }
+    }
+
     @ViewBuilder
     private var controls: some View {
         if dictation.stage == .idle {
             if dictation.paired {
-                Text("连续听写").font(.subheadline.weight(.semibold))
-                Picker("连续听写", selection: $dictation.standbySeconds) {
-                    Text("每句关闭").tag(0)
-                    Text("1 分钟").tag(60)
-                    Text("5 分钟").tag(300)
-                }
-                .pickerStyle(.segmented)
-                if dictation.standbySeconds > 0 {
-                    Text("待命时系统静音，不识别、不上传，橙点可能仍亮。灵动岛和锁屏只显示状态与时间。")
+                standbyPicker(allowOff: true)
+                if dictation.standbyDuration != .off {
+                    Text("空闲 \(dictation.standbyDuration.title) 后自动关闭，每次说完重新计时。待命时静音，不识别、不上传，橙点可能仍亮。")
                         .font(.footnote).foregroundStyle(.secondary)
                     action("开启键盘听写", icon: "keyboard", disabled: dictation.isOffline) {
                         fieldFocused = false
                         dictation.prepareKeyboard()
                     }
                 } else {
-                    Text("说完即关麦，下次可能需要再打开轻声。选 1 或 5 分钟可以连续在键盘里说。")
+                    Text("说完即关麦，下次可能需要再打开轻声。想连续说几句，可选 1 分钟、5 分钟、15 分钟或 1 小时。")
                         .font(.footnote).foregroundStyle(.secondary)
                 }
                 Button("开始试音") {
@@ -243,7 +259,7 @@ private struct PhoneHome: View {
             }
         } else if let standby = dictation.standby {
             HStack {
-                Text("自动关闭倒计时")
+                Text("空闲后自动关闭")
                 Spacer()
                 Text(standby.expires, style: .timer).monospacedDigit().fixedSize()
             }

@@ -101,11 +101,13 @@ private struct ListeningStatus {
 
     @ViewBuilder var time: some View {
         if !context.isStale && state.phase != .processing {
-            Text(timerInterval: state.start...state.end, countsDown: state.phase != .recording)
+            Text(timerInterval: state.start...state.end, countsDown: state.phase != .recording, showsHours: false)
                 .font(.system(.subheadline, design: .rounded).weight(.medium))
                 .monospacedDigit()
                 .multilineTextAlignment(.trailing)
-                .frame(width: 40)
+                .lineLimit(1)
+                .minimumScaleFactor(0.8)
+                .frame(width: 46)
                 .foregroundStyle(tint)
         }
     }

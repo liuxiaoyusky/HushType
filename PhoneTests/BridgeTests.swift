@@ -4,6 +4,36 @@ import XCTest
 @testable import HushPhone
 
 final class BridgeTests: XCTestCase {
+    func testStandbyChoicesKeepExistingPreferencesAndRequireOptIn() {
+        XCTAssertEqual(StandbyDuration.allCases.map(\.rawValue), [0, 60, 300, 900, 3600])
+        XCTAssertEqual(StandbyDuration.allCases.map(\.title), ["每句关闭", "1 分钟", "5 分钟", "15 分钟", "1 小时"])
+        for value in StandbyDuration.allCases {
+            XCTAssertEqual(StandbyDuration(savedSeconds: value.rawValue), value)
+        }
+        for unsupported in [-1, 1, 1800, 3601] {
+            XCTAssertEqual(StandbyDuration(savedSeconds: unsupported), .off)
+        }
+    }
+
+    func testExtendedStandbyCountdownAndDeadline() {
+        for duration in [StandbyDuration.fifteenMinutes, .oneHour] {
+            let start = Date()
+            let standby = PhoneBridge.Standby(seconds: TimeInterval(duration.rawValue))
+            XCTAssertEqual(standby.expires.timeIntervalSince(start), Double(duration.rawValue), accuracy: 1)
+            let end = standby.expires
+            let initial = end.addingTimeInterval(-Double(duration.rawValue))
+            XCTAssertEqual(standby.countdown(at: initial), duration == .oneHour ? "60:00" : "15:00")
+            XCTAssertEqual(standby.countdown(at: end.addingTimeInterval(-61)), "1:01")
+            XCTAssertEqual(standby.countdown(at: end.addingTimeInterval(-0.1)), "0:01")
+            XCTAssertEqual(standby.countdown(at: end), "0:00")
+            XCTAssertEqual(standby.countdown(at: end.addingTimeInterval(1)), "0:00")
+            let tap = PhoneBridge.Exchange(id: UUID(), recipientKey: Data(), standbyID: standby.id,
+                                           phase: .requested, expires: end.addingTimeInterval(0.5))
+            XCTAssertTrue(standby.accepts(tap, now: end.addingTimeInterval(-0.1)))
+            XCTAssertFalse(standby.accepts(tap, now: end))
+        }
+    }
+
     #if targetEnvironment(simulator)
     @MainActor func testStandbyRequiresConfirmedSystemMute() throws {
         let app = AVAudioApplication.shared
