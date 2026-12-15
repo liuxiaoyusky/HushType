@@ -107,6 +107,39 @@ final class BridgeTests: XCTestCase {
         XCTAssertEqual(tap.next(at: 5, returned: false, retry: true), .open)
     }
 
+    func testPictureReadinessRequiresRenewalAndCannotOutliveTheWindow() throws {
+        let bridge = try PhoneBridge()
+        let now = Date()
+        let limit = now.addingTimeInterval(43200)
+        let mode = PhoneBridge.Standby(pictureUntil: limit, now: now)
+        defer { try? bridge.dismiss(mode.id) }
+        try bridge.publish(mode)
+        XCTAssertEqual(mode.expires, now.addingTimeInterval(45))
+        XCTAssertEqual(try bridge.check(mode, now: now), mode)
+        let renewed = try XCTUnwrap(bridge.check(mode, now: now.addingTimeInterval(33)))
+        XCTAssertEqual(renewed.id, mode.id)
+        XCTAssertEqual(renewed.pictureUntil, limit)
+        XCTAssertEqual(renewed.expires, now.addingTimeInterval(78))
+        XCTAssertNil(try bridge.check(mode, now: now.addingTimeInterval(34)))
+        XCTAssertNil(try bridge.check(renewed, now: now.addingTimeInterval(79)))
+        let last = PhoneBridge.Standby(pictureUntil: limit, now: limit.addingTimeInterval(-5))
+        XCTAssertEqual(last.expires, limit)
+    }
+
+    func testClosingPictureInvalidatesEvenAnOpenEndedSession() throws {
+        let bridge = try PhoneBridge()
+        let mode = PhoneBridge.Standby(pictureUntil: .distantFuture)
+        defer { try? bridge.dismiss(mode.id) }
+        try bridge.publish(mode)
+        XCTAssertEqual(try bridge.standby()?.pictureUntil, Date.distantFuture)
+        XCTAssertLessThan(mode.expires.timeIntervalSinceNow, 46)
+        try bridge.dismiss(mode.id)
+        XCTAssertNil(try bridge.check(mode, now: Date().addingTimeInterval(32)))
+        XCTAssertNil(try bridge.standby())
+        let muted = PhoneBridge.Standby(seconds: 300)
+        XCTAssertNil(muted.pictureUntil)
+    }
+
     #if targetEnvironment(simulator)
     @MainActor func testWarmTapNeverStartsAReplacementHost() throws {
         let bridge = try PhoneBridge()

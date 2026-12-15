@@ -72,12 +72,13 @@ struct PhoneBridge {
     }
 
     enum Failure: String, Codable {
-        case unavailable, microphone, interrupted, noSpeech, expired
+        case unavailable, microphone, pictureUnavailable, interrupted, noSpeech, expired
 
         var message: String {
             switch self {
             case .unavailable: "暂时无法连接，请打开轻声检查网络和登录状态。"
             case .microphone: "无法使用麦克风，请在「设置」中检查权限。"
+            case .pictureUnavailable: "画中画暂时不可用。点键盘麦克风可开始单次听写。"
             case .interrupted: "听写已中断，请重新开始。"
             case .noSpeech: "没有听清，请再试一次。"
             case .expired: "这次听写已超时，请重新开始。"
@@ -107,11 +108,26 @@ struct PhoneBridge {
     // An idle lease holds no result, identity, recording or private key.
     struct Standby: ExpiringBridgeItem {
         let id: UUID
-        let expires: Date
+        let pictureUntil: Date?
+        private(set) var expires: Date
 
         init(seconds: TimeInterval) {
             id = UUID()
+            pictureUntil = nil
             expires = Date().addingTimeInterval(seconds)
+        }
+
+        init(pictureUntil limit: Date, now: Date = Date()) {
+            id = UUID()
+            pictureUntil = limit
+            expires = min(limit, now.addingTimeInterval(45))
+        }
+
+        // A long-lived window advertises readiness for at most 45 seconds at a
+        // time. A killed host cannot leave a solid microphone up for hours.
+        mutating func renew(at now: Date) {
+            guard let limit = pictureUntil, expires.timeIntervalSince(now) <= 15 else { return }
+            expires = min(limit, now.addingTimeInterval(45))
         }
 
         func accepts(_ tap: Exchange, now: Date = Date()) -> Bool {
@@ -143,6 +159,14 @@ struct PhoneBridge {
 
     func publish(_ mode: Standby) throws {
         try withRecord(account: "keyboard-standby") { (value: inout Standby?) in value = mode }
+    }
+
+    func check(_ mode: Standby, now: Date = Date()) throws -> Standby? {
+        try withRecord(account: "keyboard-standby") { (value: inout Standby?) in
+            guard value == mode, mode.expires > now else { return nil }
+            value?.renew(at: now)
+            return value
+        }
     }
 
     func dismiss(_ id: UUID) throws {

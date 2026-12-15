@@ -5,8 +5,13 @@ import UIKit
 import notify
 
 extension AVAudioSession {
-    func beginDictationInput() async throws {
-        try setCategory(.record, mode: .measurement)
+    func beginDictationInput(forPicture: Bool = false) async throws {
+        if forPicture {
+            // PiP uses a live status video. No input node or audio player runs while waiting.
+            try setCategory(.playAndRecord, mode: .default, options: [.mixWithOthers, .defaultToSpeaker])
+        } else {
+            try setCategory(.record, mode: .measurement)
+        }
         if #available(iOS 27, *) {
             guard try await activate(options: []) else { throw HushError.audio }
         } else {
@@ -49,6 +54,8 @@ final class PhoneDictation: ObservableObject {
         didSet { UserDefaults.standard.set(standbySeconds, forKey: "keyboardStandbySeconds") }
     }
     @Published private(set) var standby: PhoneBridge.Standby?
+    @Published private(set) var pictureEnd: Date?
+    let picture = VoicePicture()
     var shouldReturnToKeyboard: Bool {
         job?.needsReturn == true && (stage == .starting || stage == .returning)
     }
@@ -131,6 +138,25 @@ final class PhoneDictation: ObservableObject {
         beginFromApp(prepareOnly: true)
     }
 
+    func startPicture(seconds: Int) {
+        guard foreground, VoicePicture.supported, pictureEnd == nil,
+              [300, 43200, 0].contains(seconds), !isOffline, Pairing.isConfigured else { return }
+        let next: Job
+        if stage == .returning, let job, job.needsReturn {
+            guard (try? bridge?.transition(
+                job.id, from: .awaitingReturn, to: .starting, lifetime: PhoneBridge.activationWindow
+            )) == true else { end(notice: nil); return }
+            stopAudio()
+            next = job
+        } else {
+            guard stage == .idle else { return }
+            next = Job(id: UUID(), keyboard: false, prepareOnly: true)
+        }
+        previewResult = nil
+        pictureEnd = seconds == 0 ? .distantFuture : Date().addingTimeInterval(TimeInterval(seconds))
+        start(next)
+    }
+
     func tryMicrophone() {
         beginFromApp(prepareOnly: false)
     }
@@ -186,8 +212,12 @@ final class PhoneDictation: ObservableObject {
     }
 
     private func startTimer() {
-        guard timer == nil else { return }
-        let poll = Timer(timeInterval: 0.2, repeats: true) { [weak self] _ in
+        // Keyboard taps wake the app immediately. Keep the fallback poll below
+        // the one-second tap deadline while reducing idle Keychain traffic.
+        let interval = stage == .standby && pictureEnd != nil ? 0.5 : 0.2
+        guard timer?.timeInterval != interval else { return }
+        timer?.invalidate()
+        let poll = Timer(timeInterval: interval, repeats: true) { [weak self] _ in
             Task { @MainActor [weak self] in self?.tick() }
         }
         RunLoop.main.add(poll, forMode: .common)
@@ -200,6 +230,16 @@ final class PhoneDictation: ObservableObject {
     }
 
     private func tick(resuming: Bool = false, openedFromKeyboard: Bool = false) {
+        if let limit = pictureEnd, stage != .starting {
+            guard canUsePicture else { cancel(); return }
+            switch stage {
+            case .recording: picture.update(.listening(deadline.addingTimeInterval(-PhoneBridge.recordingWindow)))
+            case .processing: picture.update(.processing)
+            default:
+                guard Date() < limit else { cancel(); return }
+                picture.update(.ready(limit))
+            }
+        }
         if bridge == nil { bridge = try? PhoneBridge() }
         let exchange: PhoneBridge.Exchange?
         do {
@@ -225,7 +265,7 @@ final class PhoneDictation: ObservableObject {
                 return
             }
             if stage == .returning {
-                guard inputReady else { fail(job, .interrupted); return }
+                guard pictureEnd != nil || inputReady else { fail(job, .interrupted); return }
                 if exchange.phase == .returned, !foreground {
                     beginCapture(job, from: .returned)
                 }
@@ -244,12 +284,12 @@ final class PhoneDictation: ObservableObject {
         }
 
         if let standby {
-            guard inputReady, isWaitingMuted, Date() < standby.expires,
-                  (try? bridge?.standby()) == standby else {
+            guard canWait(standby), let checked = try? bridge?.check(standby) else {
                 end(notice: nil)
                 return
             }
-            guard let exchange, standby.accepts(exchange) else { return }
+            if checked != standby { self.standby = checked }
+            guard let exchange, checked.accepts(exchange) else { return }
             guard (try? bridge?.transition(
                 exchange.id, from: .requested, to: .starting, lifetime: PhoneBridge.activationWindow
             )) == true else { return }
@@ -331,7 +371,7 @@ final class PhoneDictation: ObservableObject {
     private func openMicrophone(_ job: Job) async {
         let audio = AVAudioSession.sharedInstance()
         do {
-            try await audio.beginDictationInput()
+            try await audio.beginDictationInput(forPicture: pictureEnd != nil)
             guard self.job?.id == job.id, !Task.isCancelled else {
                 try? await audio.endDictationInput()
                 return
@@ -341,18 +381,25 @@ final class PhoneDictation: ObservableObject {
                 fail(job, .interrupted)
                 return
             }
-            let microphone = PCMRecorder()
-            recorder = microphone
-            // A missing OS mute API must never block a single explicit tap.
-            // No audio handler is installed before the keyboard actually returns.
-            try microphone.prepareInput()
-            if job.prepareOnly || job.needsReturn { _ = muteInput() }
-            if job.prepareOnly && !isWaitingMuted {
-                end(notice: "这台设备暂时不能保持静音待命。请直接在键盘开始单次听写。")
-                return
+            if let limit = pictureEnd {
+                let opened = await picture.start(until: limit) { [weak self] in self?.cancel() }
+                guard self.job?.id == job.id, !Task.isCancelled else { return }
+                guard opened, canUsePicture else {
+                    fail(job, .pictureUnavailable)
+                    return
+                }
+            } else {
+                let microphone = PCMRecorder()
+                recorder = microphone
+                try microphone.prepareInput()
+                if job.prepareOnly || job.needsReturn { _ = muteInput() }
+                if job.prepareOnly && !isWaitingMuted {
+                    end(notice: "这台设备暂时不能保持静音待命。请直接在键盘开始单次听写。")
+                    return
+                }
             }
             if job.prepareOnly {
-                end(notice: nil, resume: PhoneBridge.Standby(seconds: standbyLength))
+                end(notice: nil, resume: nextStandby())
             } else if job.needsReturn {
                 guard (try? bridge?.transition(
                     job.id, from: .starting, to: .awaitingReturn, lifetime: PhoneBridge.activationWindow
@@ -363,14 +410,34 @@ final class PhoneDictation: ObservableObject {
                 beginCapture(job, from: .starting)
             }
         } catch {
-            if self.job?.id == job.id { fail(job, .microphone) }
+            if self.job?.id == job.id { fail(job, pictureEnd == nil ? .microphone : .pictureUnavailable) }
         }
     }
 
-    private var inputReady: Bool {
-        audioActive && recorder?.isRunning == true &&
-            AVAudioApplication.shared.isInputMuted == mutedByUs && UIApplication.shared.isProtectedDataAvailable &&
+    private var canUseInput: Bool {
+        audioActive && UIApplication.shared.isProtectedDataAvailable &&
             AVAudioApplication.shared.recordPermission == .granted && !isOffline
+    }
+
+    private var inputReady: Bool {
+        canUseInput && recorder?.isRunning == true && AVAudioApplication.shared.isInputMuted == mutedByUs
+    }
+
+    private var canUsePicture: Bool {
+        picture.active && canUseInput && !AVAudioApplication.shared.isInputMuted
+    }
+
+    private func canWait(_ mode: PhoneBridge.Standby) -> Bool {
+        guard mode.expires > Date(), mode.pictureUntil == pictureEnd else { return false }
+        if pictureEnd != nil { return canUsePicture && recorder == nil }
+        return inputReady && isWaitingMuted
+    }
+
+    private func nextStandby() -> PhoneBridge.Standby? {
+        if let limit = pictureEnd {
+            return limit > Date() ? PhoneBridge.Standby(pictureUntil: limit) : nil
+        }
+        return standbyLength > 0 && isWaitingMuted ? PhoneBridge.Standby(seconds: standbyLength) : nil
     }
 
     static func requestSystemMute() -> Bool {
@@ -389,6 +456,16 @@ final class PhoneDictation: ObservableObject {
     }
 
     private func beginCapture(_ job: Job, from phase: PhoneBridge.Phase) {
+        if let limit = pictureEnd {
+            guard job.keyboard, canUsePicture, limit > Date(), Pairing.isConfigured, recorder == nil else {
+                fail(job, .pictureUnavailable)
+                return
+            }
+            let microphone = PCMRecorder()
+            recorder = microphone
+            do { try microphone.prepareInput() }
+            catch { fail(job, .pictureUnavailable); return }
+        }
         guard let recorder, inputReady, Pairing.isConfigured else {
             fail(job, .interrupted)
             return
@@ -418,6 +495,8 @@ final class PhoneDictation: ObservableObject {
             }
             deadline = Date().addingTimeInterval(PhoneBridge.recordingWindow)
             stage = .recording
+            startTimer()
+            if pictureEnd != nil { picture.update(.listening(Date())) }
         } catch { fail(job, .microphone) }
     }
 
@@ -437,8 +516,14 @@ final class PhoneDictation: ObservableObject {
                 }
             }
         }
-        let resume = job.keyboard && standbyLength > 0 && muteInput()
-            ? PhoneBridge.Standby(seconds: standbyLength) : nil
+        if pictureEnd != nil {
+            recorder?.stop()
+            recorder = nil
+            picture.update(.processing)
+        } else if job.keyboard && standbyLength > 0 {
+            _ = muteInput()
+        }
+        let resume = job.keyboard ? nextStandby() : nil
         if resume == nil { stopAudio() }
         work = Task { @MainActor [weak self] in
             do {
@@ -485,6 +570,10 @@ final class PhoneDictation: ObservableObject {
     private func stopAudio() {
         recorder?.stop()
         recorder = nil
+        if pictureEnd != nil {
+            pictureEnd = nil
+            picture.stop()
+        }
         if mutedByUs {
             try? AVAudioApplication.shared.setInputMuted(false)
             mutedByUs = false
@@ -516,15 +605,17 @@ final class PhoneDictation: ObservableObject {
         }
         self.notice = notice
         keyboardJob = false
-        if let resume, resume.expires > Date(), inputReady, isWaitingMuted, let bridge,
+        if let resume, canWait(resume), let bridge,
            (try? bridge.publish(resume)) != nil {
             standby = resume
             stage = .standby
             watch(resume.id)
+            startTimer()
+            if let end = resume.pictureUntil { picture.update(.ready(end)) }
         } else {
             stopAudio()
             stage = .idle
-            if !foreground { stopTimer() }
+            if foreground { startTimer() } else { stopTimer() }
         }
     }
 }
