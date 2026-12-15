@@ -46,6 +46,7 @@ final class KeyboardPanel: UIView {
         }
         headline.font = .systemFont(ofSize: 15, weight: .medium)
         detail.font = .systemFont(ofSize: 13)
+        detail.textColor = .label.withAlphaComponent(0.68)
         detail.numberOfLines = 2
         microphone.accessibilityIdentifier = "Hush.Microphone"
         microphone.layer.cornerCurve = .continuous
@@ -120,22 +121,31 @@ final class KeyboardPanel: UIView {
 
     func setCancellable(_ enabled: Bool) {
         cancel.isHidden = !enabled
-        modes.isHidden = enabled
+        modes.isHidden = enabled || !previewCard.isHidden
         if enabled { showVoice() }
     }
 
-    func setListening(_ listening: Bool) {
-        previewCard.isHidden = !listening
-        for key in [comma, period, space, backspace] { key.isHidden = listening }
+    func setListening(_ listening: Bool, showCaption: Bool) {
+        previewCard.isHidden = !showCaption
+        for key in [comma, period, space, backspace] { key.isHidden = showCaption }
         mark.tintColor = listening ? .systemGreen : .label
-        headline.textColor = listening ? .label : .secondaryLabel
-        if !listening { setPreview(nil) }
+        headline.textColor = showCaption ? .label : .secondaryLabel
+        if !showCaption { setPreview(nil) }
         setNeedsLayout()
     }
 
-    func setPreview(_ text: String?) {
+    func setPreview(_ text: String?, final: Bool = false) {
+        preview.accessibilityIdentifier = final ? "Hush.FinalCaption" : "Hush.Preview"
         preview.text = text
         preview.isHidden = text == nil
+        preview.textColor = final ? UIColor { traits in
+            traits.userInterfaceStyle == .dark ? UIColor(red: 0.67, green: 0.87, blue: 0.78, alpha: 1)
+                : UIColor(red: 0.12, green: 0.34, blue: 0.28, alpha: 1)
+        } : .label
+        if final && !UIAccessibility.isReduceMotionEnabled {
+            preview.alpha = 0.65
+            UIView.animate(withDuration: 0.16) { self.preview.alpha = 1 }
+        }
         setNeedsLayout()
     }
 
@@ -163,7 +173,7 @@ final class KeyboardPanel: UIView {
         brand.frame = CGRect(x: left + 28, y: top, width: 60, height: 36)
         modes.frame = CGRect(x: right - 144, y: top, width: 144, height: 36)
         place(cancel, right - 44, top, 44, 44)
-        place(disconnect, left + 72, top - 3, 44, 44)
+        place(disconnect, previewCard.isHidden ? left + 72 : right - 44, top - 3, 44, 44)
         place(microphone, mid - width / 2, micY - micHeight / 2, width, micHeight)
         let maxLabelWidth = compact ? right - left - 290 : right - left
         headline.frame = CGRect(x: mid - maxLabelWidth / 2, y: microphone.frame.minY - (compact ? 25 : 36),

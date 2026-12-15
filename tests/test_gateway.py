@@ -98,6 +98,110 @@ class GatewayTests(AioHTTPTestCase):
             await ws.receive()
             recognize.assert_not_called()
 
+    async def captions(self):
+        with patch.object(gateway, "ready", AsyncMock(return_value=True)):
+            ws = await self.client.ws_connect("/v1/dictate", headers=self.admin)
+            self.assertTrue((await ws.receive_json()).get("draftContext"))
+        await ws.send_json({"type":"start", "preview":True, "captions":True})
+        return ws
+
+    async def test_live_caption_then_raw_transcript_then_one_final(self):
+        editing = asyncio.Event()
+        async def tidy(_, text, lang, **kwargs):
+            self.assertEqual(kwargs.get("context"), "关于 HushType")
+            await editing.wait()
+            return "HushType 周四见。"
+        with patch.object(engine, "recognize", AsyncMock(side_effect=[
+            ("hush type 周三", "zh"), ("hush type 周三，不对，周四见", "zh")
+        ])), patch.object(engine, "tidy", tidy):
+            ws = await self.captions()
+            await ws.send_json({"type":"context","text":"关于 HushType"})
+            await ws.send_bytes(b"\x01\x02"*12000)
+            self.assertEqual(await ws.receive_json(timeout=1), {"type":"partial","text":"HushType 周三"})
+            await ws.send_json({"type":"finish"})
+            self.assertEqual(await ws.receive_json(timeout=1),
+                             {"type":"transcript","text":"HushType 周三，不对，周四见"})
+            editing.set()
+            self.assertEqual(await ws.receive_json(timeout=1), {"type":"final","text":"HushType 周四见。"})
+            self.assertEqual((await ws.receive()).type, WSMsgType.CLOSE)
+
+    async def test_subsecond_speech_does_not_need_a_live_frame(self):
+        with patch.object(engine, "recognize", AsyncMock(return_value=("原稿", "zh"))), \
+             patch.object(engine, "tidy", AsyncMock(return_value="定稿。")):
+            ws = await self.captions()
+            await ws.send_bytes(b"\x01\x02"*4000)
+            await ws.send_json({"type":"finish"})
+            self.assertEqual(await ws.receive_json(timeout=1), {"type":"transcript","text":"原稿"})
+            self.assertEqual(await ws.receive_json(timeout=1), {"type":"final","text":"定稿。"})
+            await ws.close()
+
+    async def test_draft_is_bounded_consumed_once_and_never_reused(self):
+        before = list(self.root.iterdir())
+        for initial, expected in [("HushType", "HushType"), (None, "hush type"),
+                                  ("a"*81, "hush type"), ("a\nHushType", "hush type"),
+                                  ({"text":"HushType"}, "hush type")]:
+            with patch.object(engine, "recognize", AsyncMock(return_value=("hush type", "en"))), \
+                 patch.object(engine, "tidy", AsyncMock(return_value="Done.")) as edit:
+                ws = await self.captions()
+                if initial is not None:
+                    await ws.send_json({"type":"context","text":initial})
+                    await ws.send_json({"type":"context","text":"HUSHType"})
+                await ws.send_bytes(b"\x01\x02"*4000)
+                await ws.send_json({"type":"finish"})
+                self.assertEqual(await ws.receive_json(timeout=1), {"type":"transcript","text":expected})
+                self.assertEqual((await ws.receive_json(timeout=1))["type"], "final")
+                self.assertEqual(edit.call_args.kwargs.get("context",""), "HushType" if initial=="HushType" else "")
+                await ws.close()
+        self.assertEqual(before, list(self.root.iterdir()))
+
+    async def test_caption_cancel_during_edit_cannot_deliver_final(self):
+        cancelled = asyncio.Event()
+        async def slow(*args, **kwargs):
+            try:
+                await asyncio.sleep(5)
+            finally:
+                cancelled.set()
+        with patch.object(engine,"recognize",AsyncMock(return_value=("raw","en"))), \
+             patch.object(engine,"tidy",slow):
+            ws = await self.captions()
+            await ws.send_bytes(b"\x01\x02"*4000)
+            await ws.send_json({"type":"finish"})
+            self.assertEqual((await ws.receive_json(timeout=1))["type"], "transcript")
+            await ws.send_json({"type":"cancel"})
+            self.assertEqual((await ws.receive()).type, WSMsgType.CLOSE)
+            await asyncio.wait_for(cancelled.wait(), 1)
+
+    async def test_caption_window_survives_a_cut_and_late_context_is_ignored(self):
+        cut_done = asyncio.Event()
+        windows = []
+        async def recognize(_, pcm, timeout=24):
+            if timeout == 3:
+                windows.append(pcm)
+                return "hush type", "en"
+            cut_done.set()
+            return "spoken", "en"
+
+        packets = [bytes([i])*engine.BPS for i in range(1, 26)]
+        with patch.object(engine, "recognize", recognize), \
+             patch.object(engine, "cut", return_value=22*engine.BPS), \
+             patch.object(engine, "tidy", AsyncMock(return_value="Done.")) as edit:
+            ws = await self.captions()
+            await ws.send_bytes(packets[0])
+            self.assertEqual((await ws.receive_json(timeout=1))["type"], "partial")
+            for packet in packets[1:-1]:
+                await ws.send_bytes(packet)
+            await asyncio.wait_for(cut_done.wait(), 1)
+            await ws.send_json({"type":"context","text":"HushType"})
+            await asyncio.sleep(0.75)
+            await ws.send_bytes(packets[-1])
+            self.assertEqual(await ws.receive_json(timeout=1), {"type":"partial","text":"hush type"})
+            self.assertEqual(windows[-1], b"".join(packets[-8:]))
+            await ws.send_json({"type":"finish"})
+            self.assertEqual((await ws.receive_json(timeout=1))["type"], "transcript")
+            self.assertEqual((await ws.receive_json(timeout=1))["type"], "final")
+            self.assertNotIn("context", edit.call_args.kwargs)
+            await ws.close()
+
     async def test_slow_preview_does_not_queue_or_delay_finish(self):
         running, cancelled = asyncio.Event(), asyncio.Event()
         async def recognize(_, pcm, **kwargs):

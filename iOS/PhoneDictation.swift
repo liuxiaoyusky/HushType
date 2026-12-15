@@ -1,4 +1,5 @@
 import AVFAudio
+import CryptoKit
 import Network
 import SwiftUI
 import UIKit
@@ -59,6 +60,11 @@ final class PhoneDictation: ObservableObject {
     @Published private(set) var notice: String?
     @Published private(set) var previewResult: String?
     var practiceFocused = false
+    @Published var useDraftContext = UserDefaults.standard.object(forKey: "keyboardDraftContext") as? Bool
+        ?? (Bundle.main.object(forInfoDictionaryKey: "HushDraftContextDefault") as? Bool ?? false) {
+        didSet { UserDefaults.standard.set(useDraftContext, forKey: "keyboardDraftContext") }
+    }
+    private var contextKey: Curve25519.KeyAgreement.PrivateKey?
 
     // Off until explicitly selected. The preference grants no right to start
     // an audio session without a keyboard tap or the foreground prepare button.
@@ -252,6 +258,13 @@ final class PhoneDictation: ObservableObject {
                 end(notice: "听写已取消或超时。")
                 return
             }
+            if let key = contextKey, exchange.contextKey == nil {
+                contextKey = nil
+                if exchange.phase == .recording, useDraftContext, !MemberAccount.selected,
+                   let draft = try? bridge?.takeContext(job.id, recipient: key) {
+                    session?.provideContext(draft)
+                }
+            }
             if stage == .returning {
                 guard inputReady else { fail(job, .interrupted); return }
                 if exchange.phase == .returned, !foreground {
@@ -435,12 +448,22 @@ final class PhoneDictation: ObservableObject {
             guard let self, self.job?.id == job.id, self.stage == .recording else { return }
             try? self.bridge?.publishPreview(job.id, text: text)
         } : nil
-        let dictation = DictationSession(allowLocal: false, onPreview: preview) { [weak self] status in
+        let transcript: ((String) -> Void)? = job.keyboard ? { [weak self] text in
+            guard let self, self.job?.id == job.id, self.stage == .processing else { return }
+            try? self.bridge?.publishPreview(job.id, text: text, transcript: true)
+        } : nil
+        let dictation = DictationSession(allowLocal: false, onPreview: preview, onTranscript: transcript) { [weak self] status in
             guard self?.job?.id == job.id, status == "无法连接私有服务" else { return }
             self?.fail(job, .unavailable)
         }
         session = dictation
-        dictation.start()
+        dictation.start { [weak self] in
+            guard let self, self.job?.id == job.id, self.stage == .recording,
+                  job.keyboard, self.useDraftContext, !MemberAccount.selected else { return }
+            let key = Curve25519.KeyAgreement.PrivateKey()
+            self.contextKey = key
+            try? self.bridge?.requestContext(job.id, key: key.publicKey)
+        }
         guard self.job?.id == job.id else { return }
         do {
             try recorder.route { [weak self, weak dictation] frame in
@@ -544,6 +567,7 @@ final class PhoneDictation: ObservableObject {
 
     private func end(notice: String?, resume: PhoneBridge.Standby? = nil) {
         job = nil
+        contextKey = nil
         watch(nil)
         clearStandby()
         work?.cancel()

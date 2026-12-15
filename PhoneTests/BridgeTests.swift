@@ -203,13 +203,64 @@ final class BridgeTests: XCTestCase {
         try bridge.publishPreview(id, text: "late")
         XCTAssertNil(try bridge.current()?.preview)
         XCTAssertTrue(try bridge.transition(id, from: .stopRequested, to: .processing, lifetime: 10))
+        try bridge.publishPreview(id, text: "迟到的预览")
+        XCTAssertNil(try bridge.current()?.preview)
+        try bridge.publishPreview(id, text: "原稿", transcript: true)
+        XCTAssertEqual(try bridge.current()?.previewText(recipient: key), "原稿")
+        XCTAssertNil(try bridge.takeResult(id, recipient: key))
         XCTAssertTrue(try bridge.complete(id, text: "明天下午四点半，先别发给客户。"))
         var swapped = try XCTUnwrap(bridge.current())
+        XCTAssertNil(swapped.preview)
         swapped.phase = .recording
         swapped.preview = swapped.envelope
         XCTAssertThrowsError(try swapped.previewText(recipient: key))
         XCTAssertEqual(try bridge.takeResult(id, recipient: key), "明天下午四点半，先别发给客户。")
         XCTAssertNil(try bridge.takeResult(id, recipient: key))
+    }
+
+    func testDraftOnlyUsesTheCurrentLineAndRejectsSensitiveText() {
+        XCTAssertEqual(PhoneBridge.draftSuffix("旧段落\n关于 HushType"), "关于 HushType")
+        XCTAssertEqual(PhoneBridge.draftSuffix("a" + String(repeating: "我", count: 80)), String(repeating: "我", count: 80))
+        for text in [nil, "", "不可读\n", "验证码 236541", "Password: secret", "sk-proj-long-key",
+                     "Bearer hidden", "https://example.test/?token=private", "123456", "上一条\n   "] {
+            XCTAssertNil(PhoneBridge.draftSuffix(text))
+        }
+    }
+
+    func testContextIsEncryptedOneShotAndBoundToRecording() throws {
+        let bridge = try PhoneBridge()
+        let id = UUID(), keyboard = Curve25519.KeyAgreement.PrivateKey(), host = Curve25519.KeyAgreement.PrivateKey()
+        try bridge.request(id: id, recipientKey: keyboard.publicKey)
+        defer { try? bridge.discard(id) }
+        let text = "草稿里的 HushType"
+        try bridge.requestContext(id, key: host.publicKey)
+        XCTAssertNil(try bridge.current()?.contextKey)
+        XCTAssertTrue(try bridge.transition(id, from: .requested, to: .recording, lifetime: 10))
+        let expires = try XCTUnwrap(bridge.current()).expires
+        try bridge.offerContext(id, text: text)
+        XCTAssertNil(try bridge.current()?.context)
+        try bridge.requestContext(id, key: host.publicKey)
+        try bridge.offerContext(UUID(), text: text)
+        XCTAssertNil(try bridge.current()?.context)
+        try bridge.offerContext(id, text: text)
+        try bridge.offerContext(id, text: "不会覆盖")
+        var recording = try XCTUnwrap(bridge.current())
+        XCTAssertNil(recording.contextKey)
+        XCTAssertEqual(recording.expires, expires)
+        XCTAssertNil(try XCTUnwrap(recording.context).ciphertext.range(of: Data(text.utf8)))
+        recording.preview = recording.context
+        XCTAssertThrowsError(try recording.previewText(recipient: host))
+        XCTAssertNil(try bridge.takeContext(UUID(), recipient: host))
+        XCTAssertEqual(try bridge.takeContext(id, recipient: host), text)
+        XCTAssertNil(try bridge.takeContext(id, recipient: host))
+        XCTAssertNil(try bridge.current()?.context)
+        XCTAssertNil(try bridge.current()?.envelope)
+        try bridge.requestContext(id, key: host.publicKey)
+        try bridge.offerContext(id, text: text)
+        XCTAssertTrue(try bridge.transition(id, from: .recording, to: .stopRequested, lifetime: 10))
+        XCTAssertNil(try bridge.current()?.context)
+        XCTAssertNil(try bridge.current()?.contextKey)
+        XCTAssertNil(try bridge.takeContext(id, recipient: host))
     }
 
     func testPreviewClearsOnFailureAndCancellation() throws {

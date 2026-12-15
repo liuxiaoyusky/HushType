@@ -6,6 +6,7 @@ import io
 import re
 import struct
 import wave
+from . import draft_context
 from processing.guard import REVIEW, comparison, editor_input, evaluate, finalize, needs_edit, prompt, text_blocks
 
 RATE = 16000
@@ -82,15 +83,18 @@ async def recognize(http, pcm, timeout=24):
             pass
     return text, lang
 
-async def tidy(http, raw, lang):
+async def tidy(http, raw, lang, *, context=""):
     baseline = finalize(raw, "", lang)
     if not needs_edit(baseline):
         return baseline
     try:
+        system, body = draft_context.editor_request(prompt(baseline, lang), editor_input(baseline), context)
         candidate = await chat(http, "editor", [
-            {"role":"system", "content":prompt(baseline, lang)},
-            {"role":"user", "content":editor_input(baseline)}
+            {"role":"system", "content":system},
+            {"role":"user", "content":body}
         ], min(1200, 3*len(baseline)+32), 8)
+        if draft_context.copied(context, baseline, candidate):
+            return baseline
         text, review = evaluate(baseline, candidate, lang)
         if not review:
             return text
@@ -105,10 +109,13 @@ async def tidy(http, raw, lang):
         pass
     return baseline
 
-async def assemble(http, tasks):
+async def assemble(http, tasks, *, context=""):
     parts = await asyncio.gather(*tasks)
+    if context:
+        parts = [(draft_context.spelling(text, context), lang) for text, lang in parts]
     blocks = text_blocks(parts)
-    return join_text(await asyncio.gather(*(tidy(http, block, lang) for block, lang in blocks)))
+    hints = {"context": context} if context else {}
+    return join_text(await asyncio.gather(*(tidy(http, block, lang, **hints) for block, lang in blocks)))
 
 def join_text(parts):
     text = ""

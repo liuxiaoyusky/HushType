@@ -13,6 +13,7 @@ final class KeyboardViewController: UIInputViewController {
         var returnCandidate: UUID?
         var recordingController: ObjectIdentifier?
         var deliveryController: ObjectIdentifier?
+        var answeredContext = false
     }
 
     private struct Presentation: Equatable {
@@ -21,6 +22,8 @@ final class KeyboardViewController: UIInputViewController {
         var buttonIcon = "mic.fill"
         var canPress = false
         var isRecording = false
+        var isProcessing = false
+        var isFinal = false
         var canCancel = false
         var retry = false
         var confirmHere = false
@@ -52,6 +55,7 @@ final class KeyboardViewController: UIInputViewController {
     private var active = false
     private var presentation: Presentation?
     private var lastPreview: PhoneBridge.Envelope?
+    private var finalCaption: (document: UUID, until: TimeInterval)?
     private var standby: PhoneBridge.Standby?
     private var feedback: (String, Date)?
 
@@ -109,7 +113,7 @@ final class KeyboardViewController: UIInputViewController {
 
     private var pollDelay: Duration {
         if attaching || presentation == .connecting { return .milliseconds(40) }
-        if Self.anchor?.deliveryController != nil { return .milliseconds(80) }
+        if Self.anchor != nil { return .milliseconds(80) }
         return .milliseconds(200)
     }
 
@@ -159,6 +163,10 @@ final class KeyboardViewController: UIInputViewController {
     }
 
     private func rejectDifferentDocument() {
+        if let finalCaption, finalCaption.document != textDocumentProxy.documentIdentifier {
+            clearPreview()
+            renderIdle()
+        }
         guard active, !attaching, let anchor = Self.anchor,
               textDocumentProxy.documentIdentifier != (anchor.returnCandidate ?? anchor.document) else {
             return
@@ -255,6 +263,15 @@ final class KeyboardViewController: UIInputViewController {
                     return
                 }
                 anchor.recordingController = ObjectIdentifier(self)
+                if exchange.contextKey != nil && !anchor.answeredContext {
+                    anchor.answeredContext = true
+                    let proxy = textDocumentProxy
+                    let eligible = anchor.returnCandidate == nil && proxy.documentIdentifier == anchor.document &&
+                        proxy.isSecureTextEntry != true && (proxy.textContentType?.rawValue ?? "").isEmpty &&
+                        (proxy.keyboardType == .default || proxy.keyboardType == .asciiCapable)
+                    try? bridge.offerContext(anchor.request, text: eligible ? proxy.documentContextBeforeInput : nil)
+                    notify_post(PhoneBridge.wakeName(anchor.request))
+                }
                 Self.anchor = anchor
                 render(Presentation(
                     title: "正在听",
@@ -265,17 +282,16 @@ final class KeyboardViewController: UIInputViewController {
                     canCancel: true,
                     confirmHere: anchor.returnCandidate != nil
                 ))
-                if exchange.preview != lastPreview {
-                    lastPreview = exchange.preview
-                    panel.setPreview(try? exchange.previewText(recipient: anchor.recipient))
-                }
+                updatePreview(exchange, anchor)
             case .stopRequested, .processing:
                 render(Presentation(
                     title: "正在整理",
-                    hint: "请留在这个输入框",
+                    hint: "整理好后自动填入",
                     buttonIcon: "ellipsis",
+                    isProcessing: true,
                     canCancel: true
                 ))
+                updatePreview(exchange, anchor)
             case .failed:
                 discardAnchor()
                 show(exchange.failure?.message ?? "本次听写已结束。")
@@ -289,17 +305,30 @@ final class KeyboardViewController: UIInputViewController {
                 Self.anchor = nil
                 guard let text, !text.isEmpty, active, view.window != nil,
                       textDocumentProxy.documentIdentifier == anchor.document else {
+                    clearPreview()
                     show("听写结果已失效。")
                     return
                 }
                 textDocumentProxy.insertText(text)
                 feedback = nil
+                if active, view.window != nil, textDocumentProxy.documentIdentifier == anchor.document {
+                    finalCaption = (anchor.document, uptime + 1.5)
+                    panel.setPreview(String(text.suffix(100)), final: true)
+                }
                 renderIdle()
             }
         } catch {
             discardAnchor()
             show("听写连接已中断，请再试一次。")
         }
+    }
+
+    private func updatePreview(_ exchange: PhoneBridge.Exchange, _ anchor: Anchor) {
+        // The bridge drops live frames on stop. Keep the visible one in this
+        // keyboard until a complete transcript or the final replaces it.
+        guard let envelope = exchange.preview, envelope != lastPreview else { return }
+        lastPreview = envelope
+        if let text = try? exchange.previewText(recipient: anchor.recipient) { panel.setPreview(text) }
     }
 
     private func openHost(for anchor: Anchor) {
@@ -361,6 +390,7 @@ final class KeyboardViewController: UIInputViewController {
                 return
             }
         } else {
+            clearPreview()
             let mode = standby ?? (try? bridge.standby())
             let anchor = Anchor(
                 request: UUID(), document: textDocumentProxy.documentIdentifier,
@@ -391,6 +421,7 @@ final class KeyboardViewController: UIInputViewController {
 
     @objc private func disconnectPressed() {
         guard let standby, Self.anchor == nil else { return }
+        clearPreview()
         try? bridge?.dismiss(standby.id)
         notify_post(PhoneBridge.wakeName(standby.id))
         feedback = nil
@@ -418,6 +449,14 @@ final class KeyboardViewController: UIInputViewController {
     private func renderIdle() {
         standby = try? bridge?.standby()
         panel.disconnect.isHidden = standby == nil
+        if let finalCaption {
+            if active, uptime < finalCaption.until, finalCaption.document == textDocumentProxy.documentIdentifier {
+                render(Presentation(title: "已整理", hint: standby == nil ? "点麦开启下一句" : "点麦继续说",
+                                    buttonIcon: standby == nil ? "mic" : "mic.fill", canPress: true, isFinal: true))
+                return
+            }
+            clearPreview()
+        }
         if let (message, expires) = feedback, expires > Date() {
             render(Presentation(title: "轻声听写", hint: message,
                                 buttonIcon: standby == nil ? "mic" : "mic.fill", canPress: true))
@@ -442,6 +481,7 @@ final class KeyboardViewController: UIInputViewController {
     }
 
     private func clearPreview() {
+        finalCaption = nil
         lastPreview = nil
         panel.setPreview(nil)
     }
@@ -450,7 +490,7 @@ final class KeyboardViewController: UIInputViewController {
         guard next != presentation else { return }
         presentation = next
         if !next.isRecording { lastPreview = nil }
-        panel.setListening(next.isRecording)
+        panel.setListening(next.isRecording, showCaption: next.isRecording || next.isProcessing || next.isFinal)
         panel.headline.text = next.title
         panel.detail.text = next.hint
         panel.setCancellable(next.canCancel)

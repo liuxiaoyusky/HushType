@@ -97,6 +97,7 @@ struct PhoneBridge {
     private enum Payload: String {
         case result = "HushType iOS dictation"
         case preview = "HushType iOS preview"
+        case context = "HushType iOS preceding draft"
     }
 
     struct Exchange: ExpiringBridgeItem {
@@ -108,9 +109,11 @@ struct PhoneBridge {
         var failure: Failure?
         var envelope: Envelope?
         var preview: Envelope?
+        var contextKey: Data?
+        var context: Envelope?
 
         func previewText(recipient: Curve25519.KeyAgreement.PrivateKey) throws -> String? {
-            guard phase == .recording, expires > Date(), let preview else { return nil }
+            guard phase == .recording || phase == .processing, expires > Date(), let preview else { return nil }
             return try PhoneBridge.open(preview, id: id, recipient: recipient, purpose: .preview)
         }
     }
@@ -199,6 +202,8 @@ struct PhoneBridge {
         try withExchange { current in
             guard var exchange = current, exchange.id == id, exchange.phase == from else { return false }
             exchange.preview = nil
+            exchange.contextKey = nil
+            exchange.context = nil
             exchange.phase = to
             exchange.expires = Date().addingTimeInterval(lifetime)
             current = exchange
@@ -211,6 +216,8 @@ struct PhoneBridge {
             guard var exchange = current, exchange.id == id, exchange.phase != .completed else { return }
             exchange.phase = .failed
             exchange.preview = nil
+            exchange.contextKey = nil
+            exchange.context = nil
             exchange.failure = failure
             exchange.expires = Date().addingTimeInterval(Self.deliveryWindow)
             current = exchange
@@ -223,9 +230,52 @@ struct PhoneBridge {
         }
     }
 
-    func publishPreview(_ id: UUID, text: String) throws {
+    static func draftSuffix(_ before: String?) -> String? {
+        guard let line = before?.split(omittingEmptySubsequences: false, whereSeparator: \.isNewline).last else { return nil }
+        let sensitive = #"密码|密碼|验证码|驗證碼|口令|密钥|金鑰|秘钥|私钥|pass(word|code)|bearer|secret|token|api[-_ ]?key|sk-|otp|://|[0-9]{4,}|[a-z0-9_-]{24,}"#
+        guard line.range(of: sensitive, options: [.caseInsensitive, .regularExpression]) == nil else { return nil }
+        let text = String(line.suffix(80)).trimmingCharacters(in: .whitespaces)
+        return text.isEmpty || text.utf8.count > 320 ? nil : text
+    }
+
+    // The host's ephemeral private key never leaves memory. A recording can
+    // proceed with no answer, including when iOS withholds the document.
+    func requestContext(_ id: UUID, key: Curve25519.KeyAgreement.PublicKey) throws {
         try withExchange { current in
             guard var exchange = current, exchange.id == id, exchange.phase == .recording else { return }
+            exchange.contextKey = key.rawRepresentation
+            current = exchange
+        }
+    }
+
+    func offerContext(_ id: UUID, text: String?) throws {
+        try withExchange { current in
+            guard var exchange = current, exchange.id == id, exchange.phase == .recording,
+                  let key = exchange.contextKey else { return }
+            exchange.contextKey = nil
+            if let text = Self.draftSuffix(text) {
+                exchange.context = try Self.seal(text, for: exchange, purpose: .context, recipientKey: key)
+            }
+            current = exchange
+        }
+    }
+
+    func takeContext(_ id: UUID, recipient: Curve25519.KeyAgreement.PrivateKey) throws -> String? {
+        let envelope = try withExchange { current -> Envelope? in
+            guard var exchange = current, exchange.id == id, exchange.phase == .recording else { return nil }
+            let value = exchange.context
+            exchange.context = nil
+            current = exchange
+            return value
+        }
+        guard let envelope else { return nil }
+        return try Self.open(envelope, id: id, recipient: recipient, purpose: .context)
+    }
+
+    func publishPreview(_ id: UUID, text: String, transcript: Bool = false) throws {
+        try withExchange { current in
+            guard var exchange = current, exchange.id == id,
+                  exchange.phase == (transcript ? .processing : .recording) else { return }
             exchange.preview = try Self.seal(text, for: exchange, purpose: .preview)
             current = exchange
         }
@@ -237,6 +287,7 @@ struct PhoneBridge {
                 return false
             }
             exchange.envelope = try Self.seal(text, for: exchange, purpose: .result)
+            exchange.preview = nil
             exchange.phase = .completed
             exchange.expires = Date().addingTimeInterval(Self.deliveryWindow)
             current = exchange
@@ -254,8 +305,8 @@ struct PhoneBridge {
         return try Self.open(envelope, id: id, recipient: recipient, purpose: .result)
     }
 
-    private static func seal(_ text: String, for exchange: Exchange, purpose: Payload) throws -> Envelope {
-        let recipient = try Curve25519.KeyAgreement.PublicKey(rawRepresentation: exchange.recipientKey)
+    private static func seal(_ text: String, for exchange: Exchange, purpose: Payload, recipientKey: Data? = nil) throws -> Envelope {
+        let recipient = try Curve25519.KeyAgreement.PublicKey(rawRepresentation: recipientKey ?? exchange.recipientKey)
         let sender = Curve25519.KeyAgreement.PrivateKey()
         let key = try encryptionKey(own: sender, remote: recipient, id: exchange.id, purpose: purpose)
         let sealed = try AES.GCM.seal(Data(text.utf8), using: key)

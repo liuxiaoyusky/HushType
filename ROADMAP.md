@@ -19,7 +19,7 @@
 
 ## 接着做 · 说的时候也有反馈
 
-- **实时预览**。参考[录音时看见文字](https://shandianshuo.featurebase.app/p/shi-fou-ke-yi-kao-lu-jia-rushi-shi-wen)和[流式上屏](https://shandianshuo.featurebase.app/p/xi-wangzhi-jie-shuo-zhi-chi-zhen-zheng-de-zhu)。已支持 Mac 连接 GPU 服务后在浮窗内预览最近一段，停录完成整理后才写入目标。下一步测长段衔接和多人并发时的延迟。
+- **实时预览**。参考[录音时看见文字](https://shandianshuo.featurebase.app/p/shi-fou-ke-yi-kao-lu-jia-rushi-shi-wen)和[流式上屏](https://shandianshuo.featurebase.app/p/xi-wangzhi-jie-shuo-zhi-chi-zhen-zheng-de-zhu)。Mac 在浮窗预览。iPhone 在键盘内显示实时字幕，点勾后用定稿替换原稿，仅写入一次。个人配对可单独开启光标前草稿参考。下一步测长段衔接和多人并发时的延迟。
 - **长段落**。参考[五分钟上限](https://shandianshuo.featurebase.app/p/zhi-jie-shuo-de-dan-ci-lu-yin-bei-ying)。Mac 已在剩余 30 秒时提醒。下一步验证分段衔接、跨段改口和掉线恢复。端到端测试通过后再调整上限。
 - **键盘交接**。参考[移动端需求](https://shandianshuo.featurebase.app/p/hui-you-yi-dong-duan-de-kai-fa-ji-hua)。在 iPhone 上减少来回切换，明确区分「请打开主 App」「正在录音」「请确认填入位置」。键盘重建、锁屏、超时和撤销时不交给新输入框。
 
@@ -31,6 +31,6 @@
 
 ## 一直保留的边界
 
-不自动发送，不读取其他窗口或聊天正文，不把音频或草稿转交公共 AI 服务。成员入口已有独立授权，Mac 按服务和账号加密隔离。服务端不集中保存听写历史。若后续增加团队历史，先完成逐用户加密、数据用途授权、访问审计和两账号交叉验收。
+不自动发送，不读取其他窗口或聊天记录。iPhone 草稿参考默认关闭，仅在明确开启后使用当前输入框光标前本行最多 80 个字符。不把音频或草稿转交公共 AI 服务。成员入口已有独立授权，Mac 按服务和账号加密隔离。服务端不集中保存听写历史。若后续增加团队历史，先完成逐用户加密、数据用途授权、访问审计和两账号交叉验收。
 
 提交兼容性反馈时，请提供系统版本、应用版本、输入框类型、复现步骤与合成例句。请不要上传真实聊天、密钥或录音。

@@ -60,6 +60,17 @@ private struct PhoneHome: View {
                     header
                     listeningCard
                     pairingRow
+                    if dictation.paired && !MemberAccount.selected {
+                        Toggle(isOn: $dictation.useDraftContext) {
+                            VStack(alignment: .leading, spacing: 4) {
+                                Text("参考光标前的草稿").font(.subheadline.weight(.semibold))
+                                Text("仅在听写时，将本行光标前最多 80 个字加密发给你的配对服务，帮助识别术语和整理语气。用完即丢弃。")
+                                    .font(.footnote).foregroundStyle(.secondary)
+                            }
+                        }
+                        .disabled(dictation.keyboardJob)
+                        .accessibilityIdentifier("Hush.DraftContext")
+                    }
                     instructions
                 }
             }
@@ -341,7 +352,7 @@ private struct PhoneHome: View {
                 instruction("keyboard", "首次使用时，在「设置 → 通用 → 键盘 → 键盘」添加「轻声」。")
                 instruction("lock.open", "「允许完全访问」只需开启一次，供键盘和轻声交换本次听写。键盘本身不会联网。")
                 instruction("mic.fill", "实心麦克风可以直接说。空心麦克风可能先打开轻声，看到「返回聊天框再说」就点左上角。")
-                instruction("checkmark", "键盘显示「正在听」后再说，说完点勾。若系统重建了输入框，核对光标后点「填入这里」。不会自动发送。")
+                instruction("checkmark", "看到「正在听」就可以说。点勾后，字幕会换成整理稿，只有定稿会填入。若系统重建了输入框，核对光标后点「填入这里」。不会自动发送。")
                 instruction("power", "键盘左上角的电源键可以提前结束连续听写。试音只用于检查麦克风，不会填入其他应用。")
                 if dictation.paired {
                     Divider()
